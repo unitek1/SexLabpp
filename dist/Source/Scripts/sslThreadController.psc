@@ -1,3 +1,8 @@
+; VR PATCH REVIEW: Official P+ 2.19.0 compatibility layer.
+; Native HUD routing is owned by SexLabUtil.dll; no Framework replacement is required.
+; Scene options use Settings.yaml through the existing P+ save mechanism.
+; Camera/body state must be restored when leaving a scene; preserve user body/arm scale.
+; See REVIEW.md and review/ for the exact upstream comparison and native ownership.
 scriptname sslThreadController extends sslThreadModel
 {
 	Controller script to recognize player actions (hotkey inputs etc) to manually interact with scene logic
@@ -410,6 +415,7 @@ Function SetSceneOffset(float afOffsetValue, String asOffsetType, bool abIncreme
 	ResetStage()
 EndFunction
 
+; Re-align the VR player after an authored stage offset changes.
 Function SetStageOffset(Actor akAffectedActor, float afOffsetValue, String asOffsetType, bool abIncrement = false)
 	int idx = GetOffsetIdx(asOffsetType)
 	int n = GetPositions().Find(akAffectedActor)
@@ -428,6 +434,9 @@ Function SetStageOffset(Actor akAffectedActor, float afOffsetValue, String asOff
 	EndIf
 	SexLabRegistry.SetStageOffset(activeScene, activeStage, n, afOffsetValue, idx)
 	UpdatePlacement(akAffectedActor)
+	If (akAffectedActor == PlayerRef)
+		Config.RequestPositioningVRIKForThread(self)
+	EndIf
 EndFunction
 
 Function RestoreOffsets()
@@ -462,7 +471,7 @@ EndFunction
 ;#   R_Left    : StagePrev
 ;#   R_Right   : StageNext
 ;#   R_Back    : MoveScene
-;#   R_Forward : ToggleVisibilitySceneHUD
+;#   R_Forward : ToggleSceneSelectorVR
 ;#--------------------------------------------------#;
 
 bool _SkipGestureEvents = False
@@ -519,14 +528,28 @@ Function DisableGesturesVR()
 	UnregisterGesture("R_Forward")
 EndFunction
 
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
 Function VRHandleGesture(String asEventName, String Foobar, float Presses, Form Sender)
+	Debug.Trace("[SLP_VR_GESTURE] papyrus_received " + asEventName + " skip=" + _SkipGestureEvents + " focused=" + _bFocusedSceneHUD)
 	If (Utility.IsInMenuMode() || _SkipGestureEvents)
+		Debug.Trace("[SLP_VR_GESTURE] blocked menu_or_skip " + asEventName)
 		return
 	EndIf
-	string asEvent = StringUtil.Substring(asEventName, 5)
+	string resolvedEvent = SexLabUtil.ResolveVRGesture(asEventName, Presses)
+	Debug.Trace("[SLP_VR_REALITY_GESTURE] papyrus original=" + asEventName + " resolved=" + resolvedEvent)
+	string asEvent = StringUtil.Substring(resolvedEvent, 5)
 	; SceneHUD
 	If (asEvent == "R_Forward")
-		ToggleVisibilitySceneHUD()
+		If (_bFocusedSceneHUD)
+			ToggleFocusSceneHUD(-1)
+		Else
+			ToggleVisibilitySceneHUD(1)
+			ToggleFocusSceneHUD(1)
+			If (!OpenSceneSelectorVRImpl())
+				ToggleFocusSceneHUD(-1)
+				Debug.Notification("SexLab: scene selector is unavailable")
+			EndIf
+		EndIf
 		return
 	EndIf
 	If (asEvent == "R_Tap")
@@ -534,6 +557,7 @@ Function VRHandleGesture(String asEventName, String Foobar, float Presses, Form 
 		return
 	EndIf
 	If (_bFocusedSceneHUD)
+		Debug.Trace("[SLP_VR_GESTURE] blocked focused_hud " + asEventName)
 		return
 	EndIf
 	; General
@@ -573,20 +597,16 @@ Function VRHandleGesture(String asEventName, String Foobar, float Presses, Form 
 	_SkipGestureEvents = false
 EndFunction
 
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
 Function CyclePOVModesVR(bool abBackwards = false)
-	int aiMode = Config.VRIK_TPP_FREE
-	int modesCount = 3
-	int step = 1
-	If (abBackwards)
-		step = -1
+	Debug.Trace("[SLP_VR_GESTURE] cycle_pov requested from=" + Config.POVModeVR)
+	; Keep the legacy public signature and numeric IDs: locked=0, third=2.
+	If (Config.POVModeVR == Config.VRIK_TPP_FREE)
+		Config.SetPOVModeVRIK(Config.VRIK_FPP_HMD)
+	Else
+		Config.SetPOVModeVRIK(Config.VRIK_TPP_FREE)
 	EndIf
-	aiMode = Config.POVModeVR + step
-	If (aiMode >= modesCount)
-		aiMode = 0
-	ElseIf (aiMode < 0)
-		aiMode = (modesCount - 1)
-	EndIf
-	Config.SetPOVModeVRIK(aiMode)
+	Debug.Trace("[SLP_VR_GESTURE] cycle_pov completed mode=" + Config.POVModeVR)
 EndFunction
 
 ; *-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-* ;

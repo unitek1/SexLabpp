@@ -19,6 +19,7 @@ namespace Thread::Collision
         template <class T>
         struct MoveHavokHook;
 
+        static bool ShouldFreezeController(RE::Actor* a_actor);
         static void SetActorLocked(RE::Actor* a_actor, bool a_locked);
         static void ApplyActorLock(RE::Actor* a_actor, bool a_locked);
         static void SetFootIKEnabled(RE::Actor* a_actor, bool a_enabled);

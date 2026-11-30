@@ -1,3 +1,8 @@
+; VR PATCH REVIEW: Official P+ 2.19.0 compatibility layer.
+; Native HUD routing is owned by SexLabUtil.dll; no Framework replacement is required.
+; Scene options use Settings.yaml through the existing P+ save mechanism.
+; Camera/body state must be restored when leaving a scene; preserve user body/arm scale.
+; See REVIEW.md and review/ for the exact upstream comparison and native ownership.
 ScriptName sslThreadModel extends SexLabThread Hidden
 {
 	Internal class for primary scene management. 
@@ -453,6 +458,7 @@ EndFunction
 ; --- VRIK Configs + Init                             --- ;
 ; ------------------------------------------------------- ;
 
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
 Function SetConfigsVRIK(bool abEnabled=true, bool abOverrideConfig=false, int aiPOVMode=-1, \
 	int abLockHeight=-1, float afHeightAdjSpeed=-1.0, int abTrackHead=-1, int aiTrackHands=-1, \
 	float afDistHideHead=-1.0, float afDistNearClip=-1.0, int aiLockHmdToBody=-1, \
@@ -462,7 +468,11 @@ Function SetConfigsVRIK(bool abEnabled=true, bool abOverrideConfig=false, int ai
 			abTrackHead, aiTrackHands, afDistHideHead, afDistNearClip, aiLockHmdToBody, \
 			afLockHmdDistance, afLockHmdTolerance, afLockHmdSpeed)
 	EndIf
-	Config.ApplyConfigsVRIK(abEnabled)
+	If (abEnabled)
+		Config.ApplyConfigsVRIK(true)
+	Else
+		Config.ReleaseVRSceneThread(self, "SetConfigsVRIK")
+	EndIf
 EndFunction
 
 ; *-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-* ;
@@ -973,6 +983,8 @@ bool _animationSyncPending
 bool _sceneResetSyncPending
 float _nextSceneResetAt
 String _queuedSceneReset
+String _VRLastSyncedScene
+int _VRLastSyncedMode = -1
 
 bool _QuickResetScenes		; reinits thread without actor/center changes (e.g. to get new playing scenes)
 bool _ForceAdvance		; Force fully auto advance (set by timed stages)
@@ -996,7 +1008,10 @@ float[] Property Timers hidden
 EndProperty
 
 State Animating
+	; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
 	Event OnBeginState()
+		_VRLastSyncedScene = ""
+		_VRLastSyncedMode = -1
 		SetFurnitureIgnored(true)
 		_SFXTimer = Config.SFXDelay
 		_animationSyncPending = false
@@ -1276,6 +1291,7 @@ State Animating
 		RegisterForSingleUpdate(ANIMATING_UPDATE_INTERVAL)
 	EndEvent
 
+	; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
 	Function CenterOnObject(ObjectReference CenterOn, bool resync = true)
 		If (!CenterOn)
 			return
@@ -1293,13 +1309,20 @@ State Animating
 				Log("Cannot relocate center, cancel relocation", "CenterOnObject")
 			EndIf
 		Else
+			If (_Positions.Find(Game.GetPlayer()) != -1)
+				Config.RequestPositioningVRIKForThread(self)
+			EndIf
 			SendThreadEvent("ActorsRelocated")
 		EndIf
 		SetFurnitureIgnored(true)
 	EndFunction
 
+	; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
 	Function RealignActors()
 		AdvanceScene(_StageHistory, GetActiveStage())
+		If (_Positions.Find(Game.GetPlayer()) != -1)
+			Config.RequestPositioningVRIKForThread(self)
+		EndIf
 	EndFunction
 	
 	Function ChangeActors(Actor[] NewPositions)
@@ -1411,7 +1434,22 @@ State Animating
 		AdvanceFromTimer()
 	EndFunction
 
+	; Use soft stage alignment within a scene; use full alignment after a scene change.
 	Function OnAnimationSynchronized()
+		If (HasPlayer && Config.HasVRIK)
+			String currentVRScene = GetActiveScene()
+			int currentVRMode = Config.POVModeVR
+			bool sameVRScene = _VRLastSyncedScene != "" && _VRLastSyncedScene == currentVRScene && !_sceneResetSyncPending
+			If (sameVRScene)
+				Config.RequestStagePositioningVRIKForThread(self)
+			Else
+				Config.RequestPositioningVRIKForThread(self)
+			EndIf
+			Config.TickPositioningVRIKForThread(self)
+			Debug.Trace("[SLP_VR_STAGE] script=0.4.31 pov_changed_since_sync=" + (_VRLastSyncedMode != currentVRMode) + " synchronized scene=" + currentVRScene + " stage=" + GetActiveStage() + " same_scene=" + sameVRScene + " reset=" + _sceneResetSyncPending + " mode=" + currentVRMode)
+			_VRLastSyncedScene = currentVRScene
+			_VRLastSyncedMode = currentVRMode
+		EndIf
 		_animationSyncPending = false
 		bool completedSceneReset = _sceneResetSyncPending
 		_sceneResetSyncPending = false
@@ -1963,6 +2001,7 @@ EndFunction
 Function InitSceneHUDImpl() native
 Function DestroySceneHUDImpl() native
 Function SetFocusSceneHUDImpl(bool abFocused) native
+bool Function OpenSceneSelectorVRImpl() native
 
 Function UpdateMenuTimerDisplay(float afDuration, float afTime) native
 Function OnStageChangedUpdateHUD() native

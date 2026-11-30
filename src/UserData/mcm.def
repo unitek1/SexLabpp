@@ -64,20 +64,23 @@ MCM_SETTING(iStripForms, std::vector<int>({ 1032555423, 1, 1032555423, 1, 806420
 MCM_SETTING(fTimers, std::vector<float>({ 10.0f, 15.0f, 25.0f, 7.0f }))
 
 // KeyBinds/Global Hotkeys
-MCM_SETTING(iToggleFreeCamera, 0x51)       // Numpad 3
-MCM_SETTING(iTargetActor, 0x31)            // N
-MCM_SETTING(iToggleThreadControl, 0x15)    // Y
+MCM_SETTING(iToggleFreeCamera, 0x51)     // Numpad 3
+MCM_SETTING(iTargetActor, 0x31)          // N
+MCM_SETTING(iToggleThreadControl, 0x15)  // Y
 
 // KeyBinds/Scene Control Related
-MCM_SETTING(iToggleSceneHUD, 0x35)         // Slash
-MCM_SETTING(iFocusSceneHUD, 0xB8)          // Right Alt
-MCM_SETTING(iToggleSceneGraph, 0x9C)       // Numpad Enter
-MCM_SETTING(iKeyAdvance, 0x39)             // Space
-MCM_SETTING(iKeyEnd, 0xCF)                 // End
-MCM_SETTING(iKeyMod, 0x2A)                 // Shift
-MCM_SETTING(iChangeAnimation, 0x18)        // O
-MCM_SETTING(iMoveScene, 0x25)              // K
+MCM_SETTING(iToggleSceneHUD, 0x35)    // Slash
+MCM_SETTING(iFocusSceneHUD, 0xB8)     // Right Alt
+MCM_SETTING(iToggleSceneGraph, 0x9C)  // Numpad Enter
+MCM_SETTING(iKeyAdvance, 0x39)        // Space
+MCM_SETTING(iKeyEnd, 0xCF)            // End
+MCM_SETTING(iKeyMod, 0x2A)            // Shift
+MCM_SETTING(iChangeAnimation, 0x18)   // O
+MCM_SETTING(iMoveScene, 0x25)         // K
 
+// VR scene options: ordinary P+ YAML/MCM settings.
+MCM_SETTING(bVRSuppressPLANCK, true)
+MCM_SETTING(bVRSuppressHIGGSHands, true)
 // VRIK Related
 MCM_SETTING(bHasVRIK, false)
 MCM_SETTING(bVRGestures, true)
@@ -117,11 +120,37 @@ MCM_SETTING(fEnjMultSub, 0.8f)
 MCM_SETTING(fEnjMultDom, 1.2f)
 MCM_SETTING(fPainHugePPMult, 0.5f)
 
-MCM_SETTING(iGameRaiseEnjKey, 0x100)       // RMB
-MCM_SETTING(iGameHoldbackKey, 0x101)       // LMB
+MCM_SETTING(iGameRaiseEnjKey, 0x100)  // RMB
+MCM_SETTING(iGameHoldbackKey, 0x101)  // LMB
 
 MCM_SETTING(iEnjGameStaminaCost, 10)
 MCM_SETTING(iEnjGameMagickaCost, 10)
 MCM_SETTING(iGameEnjAdjAmount, 1)
 MCM_SETTING(bGameRequiredOnHighEnj, false)
 MCM_SETTING(bGameSpamDelayPenalty, false)
+
+// VR camera and animation-object options; persisted in Settings.yaml.
+MCM_SETTING(bVRPoseEnabled, true)
+MCM_SETTING(fVRPoseMaxTiltDegrees, 180.0f)
+MCM_SETTING(fVRPoseSmoothingSeconds, 0.25f)
+MCM_SETTING(fVRPoseDeadzoneDegrees, 8.0f)
+MCM_SETTING(bVRPoseRealityGestures, true)
+MCM_SETTING(bVRPoseUseEyeBindFrame, true)
+MCM_SETTING(fVRPoseReturnEyeLimit, 128.0f)
+MCM_SETTING(bVRPoseAlignEyes, true)
+MCM_SETTING(bVRPoseApplyEyeTranslation, true)
+MCM_SETTING(fVRPoseMaxEyeCorrection, 32.0f)
+MCM_SETTING(fVRPoseMaxHeadDistance, 64.0f)
+MCM_SETTING(fVRPoseDistanceGraceSeconds, 0.4f)
+MCM_SETTING(fVRPosePositionSettleSeconds, 0.35f)
+MCM_SETTING(fVRPoseRecoveryStableSeconds, 0.5f)
+MCM_SETTING(fVRPoseRecoveryTimeoutSeconds, 3.0f)
+MCM_SETTING(bVRPoseDiagnosticTrace, false)
+MCM_SETTING(iVRPoseToggleKey, 65)
+MCM_SETTING(bVRHeadForceHide, false)
+MCM_SETTING(bVRHeadDistanceHide, true)
+MCM_SETTING(fVRHeadDistanceHysteresis, 1.0f)
+MCM_SETTING(bVRPoseCenteredStickTurn, true)
+MCM_SETTING(fVRPoseStickDegreesPerSecond, 90.0f)
+MCM_SETTING(sVRAnimObjectWorldOverrides, ""s)
+MCM_SETTING(sVRAnimObjectBoneOverrides, ""s)

@@ -1,4 +1,6 @@
 #include "Settings.h"
+#include "Util/SceneOptions.h"
+#include "Util/VRSettingsPolicy.h"
 
 #include <SimpleIni.h>
 
@@ -7,6 +9,8 @@ void Settings::Initialize()
     InitializeYAML();
     InitializeINI();
     InitializeData();
+    if (REL::Module::IsVR())
+        SceneOptions::Changed();
 }
 
 template <typename T>
@@ -19,6 +23,9 @@ struct is_vector<std::vector<T, Alloc>> : std::true_type
 
 void Settings::InitializeYAML()
 {
+    std::unique_lock optionsLock(SceneOptions::settingsMutex, std::defer_lock);
+    if (REL::Module::IsVR())
+        optionsLock.lock();
     if (!fs::exists(YAMLPATH)) {
         logger::error("No Settings file (yaml) in {}", YAMLPATH);
         return;
@@ -27,6 +34,9 @@ void Settings::InitializeYAML()
     try {
         const auto yaml = YAML::LoadFile(YAMLPATH);
         const auto ReadMCM = [&yaml]<typename T>(const char* a_key, T& a_out) {
+            // Added VR options belong to VR only. Preserve desktop settings.
+            if (!REL::Module::IsVR() && VRSettingsPolicy::IsAddonSetting(a_key))
+                return;
             if (!yaml[a_key].IsDefined())
                 return;
             const auto val = yaml[a_key].as<T>();
@@ -116,11 +126,19 @@ void Settings::InitializeData()
 
 void Settings::Save()
 {
+    std::unique_lock optionsLock(SceneOptions::settingsMutex, std::defer_lock);
+    if (REL::Module::IsVR())
+        optionsLock.lock();
     YAML::Node settings{};
-#define MCM_SETTING(STR, DEFAULT) settings[#STR] = STR;
+#define MCM_SETTING(STR, DEFAULT)                                       \
+    if (REL::Module::IsVR() || !VRSettingsPolicy::IsAddonSetting(#STR)) \
+        settings[#STR] = STR;
 #include "mcm.def"
 #undef MCM_SETTING
 
+    // Snapshot under the lock, then release it before any disk I/O.
+    if (optionsLock.owns_lock())
+        optionsLock.unlock();
     std::ofstream fout{ YAMLPATH };
     fout << settings;
     logger::info("Finished saving user settings");

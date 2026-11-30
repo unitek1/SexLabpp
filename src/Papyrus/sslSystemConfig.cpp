@@ -1,4 +1,5 @@
 #include "sslSystemConfig.h"
+#include "Util/SceneOptions.h"
 
 #include "Registry/Library.h"
 #include "Thread/Interaction/Interaction.h"
@@ -24,24 +25,36 @@ namespace Papyrus::SystemConfig
 
     int GetSettingInt(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, std::string a_setting)
     {
+        std::unique_lock sceneOptionsLock(SceneOptions::settingsMutex, std::defer_lock);
+        if (REL::Module::IsVR())
+            sceneOptionsLock.lock();
         auto ret = GetSetting<int*>(a_vm, a_stackID, a_setting);
         return ret ? *ret : 0;
     }
 
     float GetSettingFlt(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, std::string a_setting)
     {
+        std::unique_lock sceneOptionsLock(SceneOptions::settingsMutex, std::defer_lock);
+        if (REL::Module::IsVR())
+            sceneOptionsLock.lock();
         auto ret = GetSetting<float*>(a_vm, a_stackID, a_setting);
         return ret ? *ret : 0;
     }
 
     bool GetSettingBool(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, std::string a_setting)
     {
+        std::unique_lock sceneOptionsLock(SceneOptions::settingsMutex, std::defer_lock);
+        if (REL::Module::IsVR())
+            sceneOptionsLock.lock();
         auto ret = GetSetting<bool*>(a_vm, a_stackID, a_setting);
         return ret ? *ret : 0;
     }
 
     std::string GetSettingStr(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, std::string a_setting)
     {
+        std::unique_lock sceneOptionsLock(SceneOptions::settingsMutex, std::defer_lock);
+        if (REL::Module::IsVR())
+            sceneOptionsLock.lock();
         auto ret = GetSetting<std::string*>(a_vm, a_stackID, a_setting);
         return ret ? *ret : ""s;
     }
@@ -74,38 +87,58 @@ namespace Papyrus::SystemConfig
 
     void SetSettingInt(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, std::string a_setting, int a_value)
     {
+        std::unique_lock sceneOptionsLock(SceneOptions::settingsMutex, std::defer_lock);
+        if (REL::Module::IsVR())
+            sceneOptionsLock.lock();
         auto s = GetSetting<int*>(a_vm, a_stackID, a_setting);
         if (!s)
             return;
 
         *s = a_value;
+        if (REL::Module::IsVR())
+            SceneOptions::Changed();
     }
 
     void SetSettingFlt(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, std::string a_setting, float a_value)
     {
+        std::unique_lock sceneOptionsLock(SceneOptions::settingsMutex, std::defer_lock);
+        if (REL::Module::IsVR())
+            sceneOptionsLock.lock();
         auto s = GetSetting<float*>(a_vm, a_stackID, a_setting);
         if (!s)
             return;
 
         *s = a_value;
+        if (REL::Module::IsVR())
+            SceneOptions::Changed();
     }
 
     void SetSettingBool(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, std::string a_setting, bool a_value)
     {
+        std::unique_lock sceneOptionsLock(SceneOptions::settingsMutex, std::defer_lock);
+        if (REL::Module::IsVR())
+            sceneOptionsLock.lock();
         auto s = GetSetting<bool*>(a_vm, a_stackID, a_setting);
         if (!s)
             return;
 
         *s = a_value;
+        if (REL::Module::IsVR())
+            SceneOptions::Changed();
     }
 
     void SetSettingStr(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, std::string a_setting, std::string a_value)
     {
+        std::unique_lock sceneOptionsLock(SceneOptions::settingsMutex, std::defer_lock);
+        if (REL::Module::IsVR())
+            sceneOptionsLock.lock();
         auto s = GetSetting<std::string*>(a_vm, a_stackID, a_setting);
         if (!s)
             return;
 
         *s = a_value;
+        if (REL::Module::IsVR())
+            SceneOptions::Changed();
     }
 
     void SetSettingIntA(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, std::string a_setting, int a_value, int n)

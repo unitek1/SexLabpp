@@ -1,6 +1,10 @@
+#include "AnimObject/AnimObjectManager.h"
+#include "HandCollision/SceneHands.h"
 #include "Papyrus/Papyrus.h"
+#include "PoseTilt/PoseTilt.h"
 #include "Registry/Library.h"
 #include "Registry/Stats.h"
+#include "ScenePlanck/ScenePlanck.h"
 #include "Serialization.h"
 #include "Thread/Collision/CollisionHandler.h"
 #include "Thread/Hooks.h"
@@ -9,6 +13,8 @@
 #include "Thread/Interface/StageSelectMenu.h"
 #include "Thread/Interface/UI/Theme.h"
 #include "UserData/StripData.h"
+#include "Util/SceneOptions.h"
+#include "Util/VRCamera.h"
 
 // class EventHandler :
 // 	public Singleton<EventHandler>,
@@ -79,9 +85,19 @@ static void SKSEMessageHandler(SKSE::MessagingInterface::Message* message)
             Thread::Interface::StageSelectMenu::GetSingleton().Register();
         }
         break;
+    case SKSE::MessagingInterface::kPostPostLoad:
+        if (REL::Module::IsVR()) {
+            VRCamera::Acquire();
+            SceneHands::Acquire();
+            PoseTilt::Acquire();
+            ScenePlanck::Acquire();
+        }
+        break;
     case SKSE::MessagingInterface::kDataLoaded:
         Thread::Interface::UI::Theme::Load();
         Settings::Initialize();
+        if (REL::Module::IsVR())
+            SceneOptions::LogStartup();
         if (!GameForms::LoadData()) {
             logger::critical("Unable to load esp objects");
             const auto err =
@@ -92,6 +108,8 @@ static void SKSEMessageHandler(SKSE::MessagingInterface::Message* message)
                 std::_Exit(EXIT_FAILURE);
             return;
         }
+        if (REL::Module::IsVR())
+            SLVR::AnimObjectManager::GetSingleton().BuildEventMap();
         Thread::Hooks::Install();
         Thread::Collision::CollisionHandler::Install();
         Registry::Library::GetSingleton()->Initialize();
@@ -105,7 +123,24 @@ static void SKSEMessageHandler(SKSE::MessagingInterface::Message* message)
             UserData::StripData::GetSingleton()->Save();
         }).detach();
         break;
+    case SKSE::MessagingInterface::kPreLoadGame:
+        if (REL::Module::IsVR())
+            SLVR::AnimObjectManager::GetSingleton().ClearAll();
+        ScenePlanck::OnLoadBoundary(false);
+        PoseTilt::OnLoadBoundary(false);
+        SceneHands::OnLoadBoundary(false);
+        break;
+    case SKSE::MessagingInterface::kNewGame:
+        if (REL::Module::IsVR())
+            SLVR::AnimObjectManager::GetSingleton().ClearAll();
+        SceneHands::OnLoadBoundary(true);
+        ScenePlanck::OnLoadBoundary(true);
+        PoseTilt::OnLoadBoundary(true);
+        break;
     case SKSE::MessagingInterface::kPostLoadGame:
+        SceneHands::OnLoadBoundary(true);
+        ScenePlanck::OnLoadBoundary(true);
+        PoseTilt::OnLoadBoundary(true);
         // EventHandler::GetSingleton()->Register();
         break;
     }
@@ -151,6 +186,9 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
         CrosshairEventFilter::GetSingleton()->Register();
     }
     logger::info("{} loaded", PLUGIN_NAME);
+    logger::info("[SLP_VR_SYNC] Fix build 0.2; official P+ 2.19.0 d578f817; graph diagnostics=SE/AE/VR all actors; VR player body graph=0; playback timeout=2s");
+    if (REL::Module::IsVR())
+        logger::info("[SLP_VR_CAMERA] Camera build 0.2.0 Official PPlus VR (d578f817); DistanceHeadHide; VR player controller freeze bypass; body graph=0; SyncFix 0.2 retained");
 
     const auto msging = SKSE::GetMessagingInterface();
     if (!msging->RegisterListener("SKSE", SKSEMessageHandler)) {

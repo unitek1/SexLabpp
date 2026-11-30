@@ -1,3 +1,5 @@
+#include "AnimObject/SceneBridge.h"
+#include "ScenePlanck/ScenePlanck.h"
 #include "Thread.h"
 
 #include "GameForms.h"
@@ -12,6 +14,31 @@ namespace Thread
 {
     namespace
     {
+        std::uint32_t PlaybackGraphIndex(const RE::Actor* actor, RE::BSAnimationGraphManager& manager)
+        {
+            // VR player scene clips live in graph 0 while activeGraph may select the idle-only graph.
+            return REL::Module::IsVR() && actor == RE::PlayerCharacter::GetSingleton() ? 0u : manager.GetRuntimeData().activeGraph;
+        }
+
+        // Caller holds manager.updateLock. This observes the existing selection;
+        // it never writes activeGraph or changes the playback policy.
+        void LogGraphSelection(const RE::Actor* actor, RE::BSAnimationGraphManager& manager,
+            std::string_view phase, RE::FormID threadID, std::string_view event = {})
+        {
+            if (!REL::Module::IsVR())
+                return;
+            const auto engineGraph = manager.GetRuntimeData().activeGraph;
+            const auto playbackGraph = PlaybackGraphIndex(actor, manager);
+            const bool isPlayer = actor == RE::PlayerCharacter::GetSingleton();
+            const bool vrOverride = REL::Module::IsVR() && isPlayer;
+            const auto runtime = REL::Module::IsVR() ? "VR" : (REL::Module::IsAE() ? "AE" : "SE");
+            logger::info("[SLP_GRAPH] runtime={} phase={} thread={:X} actor={:X} player={} event={} engine_active_graph={} pplus_playback_graph={} graph_count={} selection={} engine_index_valid={} pplus_index_valid={}",
+                runtime, phase, threadID, actor->GetFormID(), isPlayer, event,
+                engineGraph, playbackGraph, manager.graphs.size(),
+                vrOverride ? "vr_player_body_override" : "engine_active_graph",
+                engineGraph < manager.graphs.size(), playbackGraph < manager.graphs.size());
+        }
+
         enum ActorStatus : int32_t
         {
             Unconscious = -5,
@@ -48,6 +75,7 @@ namespace Thread
                 return false;
             }
 
+            ScenePlanck::Add(a_actor, a_owner->GetFormID());
             const auto [entry, inserted] = actorPreparations.try_emplace(actorID, ActorPreparation{ a_owner, a_actor, a_actor->AsActorState()->GetLifeState() });
             auto& preparation = entry->second;
             if (inserted && a_human) {
@@ -123,6 +151,7 @@ namespace Thread
                     actor->AsActorValueOwner()->SetActorValue(RE::ActorValue::kVariable05, 0.0f);
                 }
             }
+            ScenePlanck::RemoveOwner(a_owner->GetFormID());
             if (restorePlayer) {
                 Hooks::SetWeaponDrawBlocked(false);
             }
@@ -145,6 +174,8 @@ namespace Thread
                 if (instance->linkedQst != a_linkedQst) {
                     continue;
                 }
+                if (instance->GetPosition(RE::PlayerCharacter::GetSingleton()))
+                    SLVR::ClearPlayer(RE::PlayerCharacter::GetSingleton());
                 instance->CancelFixedLengthTimer();
                 instance->ReleaseAnimations();
                 if (!instance->pendingAnimations.empty()) {
@@ -169,6 +200,7 @@ namespace Thread
 
     bool Instance::BeginActorRecovery()
     {
+        for (const auto actor : GetActors()) ScenePlanck::Add(actor, linkedQst->GetFormID());
         return !QueueActorRecoveries(true);
     }
 
@@ -415,11 +447,12 @@ namespace Thread
 
         auto& runtime = graphManager->GetRuntimeData();
         RE::BSSpinLockGuard lock{ runtime.updateLock };
-        if (runtime.activeGraph >= graphManager->graphs.size()) {
+        const auto playbackGraph = PlaybackGraphIndex(a_actor, *graphManager);
+        if (playbackGraph >= graphManager->graphs.size()) {
             return false;
         }
 
-        const auto animationGraph = graphManager->graphs[runtime.activeGraph].get();
+        const auto animationGraph = graphManager->graphs[playbackGraph].get();
         if (!animationGraph || !animationGraph->behaviorGraph || !animationGraph->behaviorGraph->isActive) {
             return false;
         }
@@ -550,6 +583,16 @@ namespace Thread
             }
             pending.previousClips = std::move(activeClips[i]);
             pending.transitionAcknowledged = true;
+            {
+                RE::BSAnimationGraphManagerPtr playerGraphs;
+                if (pending.actor->GetAnimationGraphManager(playerGraphs) && playerGraphs) {
+                    auto& runtime = playerGraphs->GetRuntimeData();
+                    RE::BSSpinLockGuard graphLock{ runtime.updateLock };
+                    LogGraphSelection(pending.actor, *playerGraphs, "event_accepted", linkedQst->GetFormID(), pending.event.c_str());
+                } else {
+                    logger::warn("[SLP_GRAPH] phase=event_accepted thread={:X} actor={:X} event={} graph_manager_unavailable=true", linkedQst->GetFormID(), pending.actor->GetFormID(), pending.event.c_str());
+                }
+            }
             const auto readinessElapsed = pending.elapsed;
             pending.elapsed = 0.0f;
             logger::info("Actor {:X} accepted animation event {} after {} dispatch attempt(s), {} readiness check(s), and {:.3f}s.", pending.actor->GetFormID(), pending.event, pending.dispatchAttempts, pending.readinessChecks, readinessElapsed);
@@ -565,11 +608,13 @@ namespace Thread
 
         auto& runtime = graphManager->GetRuntimeData();
         RE::BSSpinLockGuard lock{ runtime.updateLock };
-        if (runtime.activeGraph >= graphManager->graphs.size()) {
+        const auto playbackGraph = PlaybackGraphIndex(a_pending.actor, *graphManager);
+        LogGraphSelection(a_pending.actor, *graphManager, "hold", linkedQst->GetFormID(), a_pending.event.c_str());
+        if (playbackGraph >= graphManager->graphs.size()) {
             return false;
         }
 
-        const auto animationGraph = graphManager->graphs[runtime.activeGraph].get();
+        const auto animationGraph = graphManager->graphs[playbackGraph].get();
         if (!animationGraph || !animationGraph->behaviorGraph || !animationGraph->behaviorGraph->activeNodes) {
             return false;
         }
@@ -624,11 +669,12 @@ namespace Thread
             if (!pending.playbackHeld || !graphManager) {
                 continue;
             }
-            const auto& runtime = graphManager->GetRuntimeData();
-            if (runtime.activeGraph >= graphManager->graphs.size()) {
+            const auto playbackGraph = PlaybackGraphIndex(pending.actor, *graphManager);
+            LogGraphSelection(pending.actor, *graphManager, "release", linkedQst->GetFormID(), pending.event.c_str());
+            if (playbackGraph >= graphManager->graphs.size()) {
                 continue;
             }
-            const auto animationGraph = graphManager->graphs[runtime.activeGraph].get();
+            const auto animationGraph = graphManager->graphs[playbackGraph].get();
             if (!animationGraph || !animationGraph->behaviorGraph || !animationGraph->behaviorGraph->activeNodes) {
                 continue;
             }
@@ -774,12 +820,21 @@ namespace Thread
             }
 
             if (!pending.playbackHeld && pending.elapsed >= playbackTimeout) {
+                RE::BSAnimationGraphManagerPtr graphs;
+                if (pending.actor->GetAnimationGraphManager(graphs) && graphs) {
+                    RE::BSSpinLockGuard graphLock{ graphs->GetRuntimeData().updateLock };
+                    LogGraphSelection(pending.actor, *graphs, "verification_failed", linkedQst->GetFormID(), pending.event.c_str());
+                } else {
+                    logger::warn("[SLP_GRAPH] phase=verification_failed thread={:X} actor={:X} graph_manager_unavailable=true", linkedQst->GetFormID(), pending.actor->GetFormID());
+                }
                 logger::warn("Actor {:X} acknowledged animation event {}, but clip playback could not be verified.", pending.actor->GetFormID(), pending.event);
                 synchronizationFailed = true;
             }
         }
 
         if (synchronizationFailed) {
+            if (GetPosition(RE::PlayerCharacter::GetSingleton()))
+                SLVR::ClearPlayer(RE::PlayerCharacter::GetSingleton());
             ReleaseAnimations();
             pendingAnimations.clear();
             const auto scriptObject = Script::GetScriptObject(linkedQst, "sslThreadModel");
@@ -792,6 +847,8 @@ namespace Thread
         if (!pendingAnimations.empty() && std::ranges::all_of(pendingAnimations, &PendingAnimation::playbackHeld)) {
             for (const auto& pending : pendingAnimations) {
                 ReassertPlacement(pending.position, false);
+                const auto coordinate = activeStage->positions[pending.position].offset.ApplyReturn(baseCoordinates);
+                SLVR::ApplyPlayerEvent(pending.actor, pending.event, coordinate.AsNiPoint(), coordinate.rotation);
             }
             ReleaseAnimations();
             logger::info("Released {} synchronized animation clips.", pendingAnimations.size());
@@ -811,7 +868,13 @@ namespace Thread
             return;
         }
         animationPlaybackSpeed = playbackSpeed;
-        std::vector<std::pair<RE::BSAnimationGraphManagerPtr, std::unique_ptr<RE::BSSpinLockGuard>>> lockedGraphs;
+        struct LockedActorGraph
+        {
+            const RE::Actor* actor;
+            RE::BSAnimationGraphManagerPtr manager;
+            std::unique_ptr<RE::BSSpinLockGuard> lock;
+        };
+        std::vector<LockedActorGraph> lockedGraphs;
 
         for (auto& position : positions) {
             const auto* actor = position.data.GetActor();
@@ -825,16 +888,15 @@ namespace Thread
             }
 
             auto& runtime = graphMgr->GetRuntimeData();
-            lockedGraphs.emplace_back(
-                graphMgr,
-                std::make_unique<RE::BSSpinLockGuard>(runtime.updateLock));
+            lockedGraphs.push_back({ actor, graphMgr, std::make_unique<RE::BSSpinLockGuard>(runtime.updateLock) });
         }
 
-        for (auto& [graphMgr, lock] : lockedGraphs) {
-            auto& runtime = graphMgr->GetRuntimeData();
-            auto activeGraph = runtime.activeGraph;
-
-            RE::BShkbAnimationGraph* animationGraph = graphMgr->graphs[activeGraph].get();
+        for (auto& [actor, graphMgr, lock] : lockedGraphs) {
+            const auto playbackGraph = PlaybackGraphIndex(actor, *graphMgr);
+            LogGraphSelection(actor, *graphMgr, "speed_change", linkedQst->GetFormID());
+            if (playbackGraph >= graphMgr->graphs.size())
+                continue;
+            RE::BShkbAnimationGraph* animationGraph = graphMgr->graphs[playbackGraph].get();
             if (!animationGraph || !animationGraph->behaviorGraph) {
                 continue;
             }

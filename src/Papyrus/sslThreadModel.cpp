@@ -6,6 +6,7 @@
 #include "Registry/Util/RayCast/ObjectBound.h"
 #include "Thread/Collision/CollisionHandler.h"
 #include "Thread/Interaction/Interaction.h"
+#include "Thread/Interface/SceneHUD.h"
 #include "Thread/Thread.h"
 #include "UserData/StripData.h"
 #include "Util/Script.h"
@@ -688,6 +689,25 @@ namespace Papyrus::ThreadModel
     {
         GET_INSTANCE();
         return instance->SetFocusSceneHUDImpl(a_focused);
+    }
+
+    bool OpenSceneSelectorVRImpl(QUESTARGS)
+    {
+        if (!REL::Module::IsVR())
+            return false;
+        GET_INSTANCE(false);
+        auto* hud = Thread::Interface::SceneHUD::GetSingleton().GetForThread(a_qst);
+        if (!hud) {
+            logger::warn("[SLP_VR_CAMERA] scene_selector unavailable thread={:X}", a_qst->GetFormID());
+            return false;
+        }
+        hud->SetFocus(true);
+        if (!hud->IsPanelOpen(Thread::Interface::PanelId::kSceneSelect)) {
+            hud->OpenPanel(Thread::Interface::PanelId::kSceneSelect);
+        }
+        const bool opened = hud->IsPanelOpen(Thread::Interface::PanelId::kSceneSelect);
+        logger::info("[SLP_VR_CAMERA] scene_selector thread={:X} opened={}", a_qst->GetFormID(), opened);
+        return opened;
     }
 
     void UpdateMenuTimerDisplay(QUESTARGS, float a_duration, float a_time)

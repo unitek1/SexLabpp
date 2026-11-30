@@ -1,3 +1,8 @@
+; VR PATCH REVIEW: Official P+ 2.19.0 compatibility layer.
+; Native HUD routing is owned by SexLabUtil.dll; no Framework replacement is required.
+; Scene options use Settings.yaml through the existing P+ save mechanism.
+; Camera/body state must be restored when leaving a scene; preserve user body/arm scale.
+; See REVIEW.md and review/ for the exact upstream comparison and native ownership.
 ScriptName sslSystemConfig extends sslSystemLibrary
 {
 	Internal utility
@@ -1028,6 +1033,7 @@ bool function CheckSystem()
   return ret
 endFunction
 
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
 Function Reload()
   If (DebugMode)
     Debug.OpenUserLog("SexLabDebug")
@@ -1040,6 +1046,9 @@ Function Reload()
   TargetRef = none
   _Hooks = sslUtility.ClearNoneThreadHook(_Hooks)
   HasVRIK = CheckForSkyrimVR() && CheckForVRIK()
+  If (HasVRIK && GetSettingInt("iPOVModeVR") == VRIK_FPP_FREE)
+    POVModeVR = VRIK_FPP_HMD
+  EndIf
   InitFootStepVariablesVR()
 
   UnregisterForAllKeys()
@@ -1329,8 +1338,16 @@ bool Function CheckForVRIK() global
   return (VRIK.VrikGetBuildNumber() >= 80123)
 EndFunction
 
+; Activate the requested VR view and restore the owned session on exit.
 Function ToggleVRIK(bool abEnabled, int aiPOVMode = -1)
-  If ((!HasVRIK) ||(_bAnimatingVR && abEnabled && aiPOVMode==POVModeVR) || (aiPOVMode < -1) || (aiPOVMode > VRIK_TPP_FREE))
+  ; Native/desktop runtimes retain the original no-VRIK behavior.
+  If (!CheckForSkyrimVR())
+    return
+  EndIf
+  If (aiPOVMode == VRIK_FPP_FREE)
+    aiPOVMode = VRIK_FPP_HMD
+  EndIf
+  If (abEnabled && ((!HasVRIK) ||(_bAnimatingVR && abEnabled && aiPOVMode==POVModeVR) || (aiPOVMode < -1) || (aiPOVMode > VRIK_TPP_FREE)))
     return
   EndIf
   If (abEnabled)
@@ -1342,7 +1359,11 @@ Function ToggleVRIK(bool abEnabled, int aiPOVMode = -1)
   ApplyConfigsVRIK(abEnabled)
 EndFunction
 
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
 Function SetPOVModeVRIK(int aiSet, bool abForced = false)
+  If (CheckForSkyrimVR() && aiSet == VRIK_FPP_FREE)
+    aiSet = VRIK_FPP_HMD
+  EndIf
   If (!HasVRIK || !_bAnimatingVR)
     If (abForced)
       POVModeVR = aiSet
@@ -1354,7 +1375,7 @@ Function SetPOVModeVRIK(int aiSet, bool abForced = false)
   EndIf 
   If (aiSet == VRIK_FPP_HMD)
     Debug.Notification("SexLabVR POV: 1st LOCKED")
-  ElseIf (aiSet == VRIK_FPP_FREE)
+  ElseIf (CheckForSkyrimVR() && aiSet == VRIK_FPP_FREE)
     Debug.Notification("SexLabVR POV: 1st FREE")
   ElseIf (aiSet == VRIK_TPP_FREE)
     Debug.Notification("SexLabVR POV: 3rd FREE")
@@ -1384,6 +1405,7 @@ bool _bAnimatingVR
 SoundCategory _AudioCategoryFST
 SoundCategory _AudioCategoryNPCFST
 
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
 Function RefreshConfigsVRIK(bool abOverrideConfig=false, int aiPOVMode=-1, \
   int abLockHeight=-1, float afHeightAdjSpeed=-1.0, int abTrackHead=-1, int aiTrackHands=-1, \
   float afDistHideHead=-1.0, float afDistNearClip=-1.0, int aiLockHmdToBody=-1, \
@@ -1405,7 +1427,7 @@ Function RefreshConfigsVRIK(bool abOverrideConfig=false, int aiPOVMode=-1, \
   If (VR_1st_HMD)
     _bLockHeight = true
     _iLockHmdToBody = 1
-    _bTrackHead = TrackHead
+    _bTrackHead = false ; 0.4.10: animation owns head/neck during fixed first person
     _iTrackHands = TrackHands
     _fDistHideHead = DistanceHideHead
     _fLockHmdDistance = LockHmdDistance
@@ -1466,25 +1488,319 @@ Function RefreshConfigsVRIK(bool abOverrideConfig=false, int aiPOVMode=-1, \
   EndIf
 EndFunction
 
+
+; VR port stage 1: capture once per player animation session.
+bool _VRSettingsCaptured
+bool _VRPlayerCollisionBefore
+bool _VRComfortSneakBefore
+float _VRNearDistanceBefore
+string[] _VRSettingNames
+float[] _VRSettingValues
+sslThreadModel _VRSceneThread
+bool _VRAlignPending
+bool _VRAlignActive
+bool _VRFastAlignActive
+float _VRFastAlignUntil
+float _VRAlignUntil
+
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
+Function CaptureVRSessionSettings()
+  If (_VRSettingsCaptured)
+    return
+  EndIf
+  _VRPlayerCollisionBefore = Utility.GetIniBool("bDisablePlayerCollision:Havok")
+  _VRComfortSneakBefore = Utility.GetIniBool("bComfortSneak:VR")
+  _VRNearDistanceBefore = Utility.GetIniFloat("fNearDistance:Display")
+  _VRSettingNames = new string[26]
+  _VRSettingValues = new float[26]
+  _VRSettingNames[0] = "bodySize"
+  _VRSettingNames[1] = "armSize"
+  _VRSettingNames[2] = "armLength"
+  _VRSettingNames[3] = "enablePosture"
+  _VRSettingNames[4] = "enableBody"
+  _VRSettingNames[5] = "enableJumping"
+  _VRSettingNames[6] = "displayHolsters"
+  _VRSettingNames[7] = "lockRotation"
+  _VRSettingNames[8] = "heightAdjustSpeed"
+  _VRSettingNames[9] = "nearClipDistance"
+  _VRSettingNames[10] = "lockHeightToBody"
+  _VRSettingNames[11] = "enableHead"
+  _VRSettingNames[12] = "enableLeftArm"
+  _VRSettingNames[13] = "enableRightArm"
+  _VRSettingNames[14] = "enableInteractiveHands"
+  _VRSettingNames[15] = "hidePlayerHeadDistance"
+  _VRSettingNames[16] = "lockHmdToBody"
+  _VRSettingNames[17] = "lockHmdMinThreshold"
+  _VRSettingNames[18] = "lockHmdMaxThreshold"
+  _VRSettingNames[19] = "lockHmdSpeed"
+  _VRSettingNames[20] = "lockRotationAngle"
+  _VRSettingNames[21] = "lockPositionX"
+  _VRSettingNames[22] = "lockPositionY"
+  _VRSettingNames[23] = "lockPositionZ"
+  _VRSettingNames[24] = "lockPosition"
+  _VRSettingNames[25] = "rotateHmdToBodySeconds"
+  int i = 0
+  While (i < _VRSettingNames.Length)
+    _VRSettingValues[i] = VRIK.VrikGetSetting(_VRSettingNames[i])
+    i += 1
+  EndWhile
+  _VRSettingsCaptured = true
+EndFunction
+
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
+Function RestoreVRSessionSettings()
+  Debug.Trace("[SLP_VR_CAMERA_OWNER] restore owner=" + _VRSceneThread + " captured=" + _VRSettingsCaptured)
+  UnregisterForModEvent("SLVR_CameraRecover")
+  _VRAlignPending = false
+  _VRAlignActive = false
+  _VRFastAlignActive = false
+  _VRFastAlignUntil = 0.0
+  UnregisterForUpdate()
+  _VRAlignUntil = 0.0
+  _bAnimatingVR = false
+  If (!_VRSettingsCaptured)
+    return
+  EndIf
+  string[] persistentNames = new string[24]
+  float[] persistentValues = new float[24]
+  persistentNames[0] = "vrScale"
+  persistentNames[1] = "headAboveDistance"
+  persistentNames[2] = "headInFrontDistance"
+  persistentNames[3] = "bodySize"
+  persistentNames[4] = "armSize"
+  persistentNames[5] = "handSize"
+  persistentNames[6] = "armLength"
+  persistentNames[7] = "showModSettings"
+  persistentNames[8] = "weaponAdjustment"
+  persistentNames[9] = "bodyRotationAngleLimit"
+  persistentNames[10] = "disableEnbFix"
+  persistentNames[11] = "noHandTrackingWhileBound"
+  persistentNames[12] = "showFistWhileUnarmed"
+  persistentNames[13] = "playerHeight"
+  persistentNames[14] = "heightOffsetRunning"
+  persistentNames[15] = "heightOffsetSprinting"
+  persistentNames[16] = "heightOffsetWeaponsDrawn"
+  persistentNames[17] = "heightOffsetSneaking"
+  persistentNames[18] = "heightOffsetComfortSneaking"
+  persistentNames[19] = "headBobbingHeight"
+  persistentNames[20] = "headBobbingSpeed"
+  persistentNames[21] = "smoothAmount"
+  persistentNames[22] = "smoothStopMultiplier"
+  persistentNames[23] = "firstTimeRunning"
+  int j = 0
+  While (j < persistentNames.Length)
+    persistentValues[j] = VRIK.VrikGetSetting(persistentNames[j])
+    j += 1
+  EndWhile
+  ; Clear internal HMD rotation offsets, then reapply live settings.
+  VRIK.VrikRestoreSettings()
+  j = 0
+  While (j < persistentNames.Length)
+    VRIK.VrikSetSetting(persistentNames[j], persistentValues[j])
+    j += 1
+  EndWhile
+  ; Body and arm settings are not restored from the pre-scene snapshot.
+  int i = 3
+  While (i < _VRSettingNames.Length)
+    VRIK.VrikSetSetting(_VRSettingNames[i], _VRSettingValues[i])
+    i += 1
+  EndWhile
+  Utility.SetIniBool("bDisablePlayerCollision:Havok", _VRPlayerCollisionBefore)
+  Utility.SetIniBool("bComfortSneak:VR", _VRComfortSneakBefore)
+  Utility.SetIniFloat("fNearDistance:Display", _VRNearDistanceBefore)
+  _VRSettingsCaptured = false
+  _VRSceneThread = None
+  Debug.Trace("[SLP_VR_CAMERA] session settings restored")
+EndFunction
+
+; Requests are event-driven, never generated by the periodic timer itself.
+; Record the scene that owns the player camera; desktop runtimes do not bind.
+Function BindVRSceneThread(sslThreadModel threadRef)
+  ; Native/desktop runtimes retain the original no-VRIK behavior.
+  If (!CheckForSkyrimVR())
+    return
+  EndIf
+  If (!threadRef)
+    return
+  EndIf
+  Debug.Trace("[SLP_VR_CAMERA_OWNER] bind previous=" + _VRSceneThread + " next=" + threadRef)
+  _VRSceneThread = threadRef
+EndFunction
+
+; Alias cleanup may arrive after another thread has already acquired the player.
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
+bool Function OwnsVRSceneThread(sslThreadModel threadRef)
+  return HasVRIK && threadRef && _VRSceneThread == threadRef
+EndFunction
+
+; Ignore stale cleanup requests and restore only the owning VR session.
+Function ReleaseVRSceneThread(sslThreadModel threadRef, string reason)
+  ; Native/desktop runtimes retain the original no-VRIK behavior.
+  If (!CheckForSkyrimVR())
+    return
+  EndIf
+  If (!OwnsVRSceneThread(threadRef))
+    Debug.Trace("[SLP_VR_CAMERA_OWNER] stale release ignored caller=" + threadRef + " owner=" + _VRSceneThread + " reason=" + reason)
+    return
+  EndIf
+  Debug.Trace("[SLP_VR_CAMERA_OWNER] release caller=" + threadRef + " reason=" + reason)
+  ToggleVRIK(false)
+EndFunction
+
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
+Event OnVRCameraRecovery(string eventName, string reason, float amount, Form sender)
+  If (!_bAnimatingVR || !HasVRIK || !_VRSceneThread)
+    return
+  EndIf
+  If (_VRSceneThread.GetStatus() != _VRSceneThread.STATUS_INSCENE || !_VRSceneThread.HasPlayer)
+    return
+  EndIf
+  Debug.Trace("[SLP_VR_CAMERA_OWNER] recovery owner=" + _VRSceneThread + " reason=" + reason + " distance=" + amount)
+  ; Keep the existing snapshot. Reassert this owner's current mode then realign.
+  RefreshConfigsVRIK()
+  ApplyConfigsVRIK(true)
+  RequestPositioningVRIK()
+  TickPositioningVRIK()
+EndEvent
+
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
+Function RequestPositioningVRIKForThread(sslThreadModel threadRef)
+  If (OwnsVRSceneThread(threadRef))
+    RequestPositioningVRIK()
+  EndIf
+EndFunction
+
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
+Function RequestStagePositioningVRIKForThread(sslThreadModel threadRef)
+  If (!OwnsVRSceneThread(threadRef) || !_bAnimatingVR || !HasVRIK)
+    return
+  EndIf
+  If (POVModeVR != VRIK_FPP_HMD)
+    RequestPositioningVRIK()
+    return
+  EndIf
+  ; Placement is still reasserted, but a stage must not reset HMD/turn/tilt locks.
+  ; A previously pending hard request is deliberately neither cleared nor replaced.
+  threadRef.UpdatePlacement(Game.GetPlayer())
+  SendModEvent("SLVR_CameraStageAlign")
+  Debug.Trace("[SLP_VR_STAGE] soft_alignment owner=" + threadRef + " mode=" + POVModeVR)
+EndFunction
+
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
+Function TickPositioningVRIKForThread(sslThreadModel threadRef)
+  If (OwnsVRSceneThread(threadRef))
+    TickPositioningVRIK()
+  EndIf
+EndFunction
+
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
+Function RequestPositioningVRIK()
+  If (_bAnimatingVR && HasVRIK)
+    _VRAlignPending = true
+    SendModEvent("SLVR_CameraAlign") ; reset render-only stick offset at authored realignment
+  EndIf
+EndFunction
+
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
+Function TickPositioningVRIK()
+  If (!_bAnimatingVR || !HasVRIK)
+    return
+  EndIf
+  If (_VRAlignPending)
+    _VRAlignPending = false
+    Actor playerActor = Game.GetPlayer()
+    ; Reassert the authored scene target, not the physical camera root's position.
+    If (_VRSceneThread && _VRSceneThread.GetStatus() == _VRSceneThread.STATUS_INSCENE)
+      _VRSceneThread.UpdatePlacement(playerActor)
+    EndIf
+    ; Fallback if the native VRIK API could not be acquired.
+    If (VRIK.VrikGetSetting("lockPosition") != 2)
+      VRIK.VrikSetSetting("lockRotationAngle", playerActor.GetAngleZ())
+      VRIK.VrikSetSetting("lockPositionX", playerActor.X)
+      VRIK.VrikSetSetting("lockPositionY", playerActor.Y)
+      VRIK.VrikSetSetting("lockPositionZ", playerActor.Z)
+      VRIK.VrikSetSetting("lockPosition", 2)
+    EndIf
+    If (POVModeVR != VRIK_TPP_FREE)
+      VRIK.VrikSetSetting("rotateHmdToBodySeconds", 2.0)
+      ; Brief, near-immediate translation, then restore the configured follow speed.
+      VRIK.VrikSetSetting("lockHmdMinThreshold", 0)
+      VRIK.VrikSetSetting("lockHmdMaxThreshold", 0)
+      VRIK.VrikSetSetting("lockHmdSpeed", 1000000)
+      VRIK.VrikSetSetting("lockHmdToBody", 1)
+      _VRFastAlignUntil = Utility.GetCurrentRealTime() + 0.15
+      _VRFastAlignActive = true
+      RegisterForSingleUpdate(0.15)
+    EndIf
+    If (POVModeVR == VRIK_FPP_FREE)
+      _VRAlignUntil = Utility.GetCurrentRealTime() + 0.15
+      _VRAlignActive = true
+    EndIf
+    Debug.Trace("[SLP_VR_CAMERA] aligned mode=" + POVModeVR + " xyz=" + playerActor.X + "," + playerActor.Y + "," + playerActor.Z + " yaw=" + playerActor.GetAngleZ() + " looking=" + Game.IsLookingControlsEnabled())
+  EndIf
+  If (_VRFastAlignActive && (Utility.GetCurrentRealTime() >= _VRFastAlignUntil || Utility.GetCurrentRealTime() < _VRFastAlignUntil - 0.15))
+    _VRFastAlignActive = false
+    VRIK.VrikSetSetting("lockHmdMinThreshold", _fLockHmdDistance)
+    VRIK.VrikSetSetting("lockHmdMaxThreshold", _fLockHmdTolerance)
+    VRIK.VrikSetSetting("lockHmdSpeed", _fLockHmdSpeed)
+    If (POVModeVR == VRIK_FPP_FREE)
+      RestoreHmdVRIK()
+    Else
+      VRIK.VrikSetSetting("lockHmdToBody", _iLockHmdToBody)
+    EndIf
+    Debug.Trace("[SLP_VR_CAMERA] fast alignment completed mode=" + POVModeVR)
+  EndIf
+EndFunction
+
+; Refresh temporary VR alignment alongside the existing scene update.
+Event OnUpdate()
+  If (_bAnimatingVR && _VRFastAlignActive)
+    TickPositioningVRIK()
+    If (_VRFastAlignActive)
+      RegisterForSingleUpdate(0.05)
+    EndIf
+  EndIf
+EndEvent
+
+; Own temporary VRIK settings and restore them without changing body/arm calibration.
 Function ApplyConfigsVRIK(bool abEnabled)
-  If (!HasVRIK)
+  ; Native/desktop runtimes retain the original no-VRIK behavior.
+  If (!CheckForSkyrimVR())
     return
   EndIf
   If (!abEnabled)
-    _bAnimatingVR = false
-    Utility.SetIniBool("bComfortSneak:VR", false)
-    VRIK.VrikRestoreSettings()
-    _AudioCategoryFST.Unmute()
-    _AudioCategoryNPCFST.Unmute()
+    bool wasAnimating = _bAnimatingVR
+    RestoreVRSessionSettings()
+    If (wasAnimating)
+      If (_AudioCategoryFST)
+        _AudioCategoryFST.Unmute()
+      EndIf
+      If (_AudioCategoryNPCFST)
+        _AudioCategoryNPCFST.Unmute()
+      EndIf
+    EndIf
     return
   EndIf
-  float afScaleBody = Game.GetPlayer().GetScale()
-  ;float afScaleVR = VRIK.VrikGetSetting("bodySize")
-  If (ScaleVRBody)
-    VRIK.VrikSetSetting("bodySize", afScaleBody)
-    VRIK.VrikSetSetting("armSize", afScaleBody)
-    VRIK.VrikSetSetting("armLength", afScaleBody) ; or 1.0?
+  If (!HasVRIK)
+    return
   EndIf
+  bool changingMode = _bAnimatingVR
+  CaptureVRSessionSettings()
+  ; Cancel the previous mode's temporary locks before applying the new mode.
+  _VRAlignPending = false
+  _VRAlignActive = false
+  _VRFastAlignActive = false
+  _VRFastAlignUntil = 0.0
+  UnregisterForUpdate()
+  _VRAlignUntil = 0.0
+  VRIK.VrikSetSetting("lockPosition", 0)
+  VRIK.VrikSetSetting("lockRotationAngle", -1)
+  VRIK.VrikSetSetting("rotateHmdToBodySeconds", 0)
+  ; Apply AI/input policy on every POV change, not only on initial actor lock.
+  SexLabUtil.SetActorMovement(Game.GetPlayer(), 2)
+  ; Keep the user's VRIK body/arm calibration unchanged.
+  ; Match the legacy camera collision setting for each POV mode.
+  Utility.SetIniBool("bDisablePlayerCollision:Havok", POVModeVR != VRIK_TPP_FREE || AutoTFC)
   ; Constant
   Utility.SetIniBool("bComfortSneak:VR", true)
   VRIK.VrikSetSetting("enablePosture", 0)
@@ -1493,13 +1809,16 @@ Function ApplyConfigsVRIK(bool abEnabled)
   VRIK.VrikSetSetting("displayHolsters", 0)
   VRIK.VrikSetSetting("lockRotation", 1)
   ; Shared
-  VRIK.VrikSetGesture("enableGestureHaptics", GestureHaptics as int)
   VRIK.VrikSetSetting("heightAdjustSpeed", _fHeightAdjSpeed)
   VRIK.VrikSetSetting("nearClipDistance", _fDistNearClip)
   Utility.SetIniFloat("fNearDistance:Display", _fDistNearClip)
   ; Mode Dependent
   VRIK.VrikSetSetting("lockHeightToBody", _bLockHeight as int)
-  VRIK.VrikSetSetting("enableHead", _bTrackHead as int)
+  If (POVModeVR == VRIK_FPP_HMD)
+    VRIK.VrikSetSetting("enableHead", 0) ; preserve animated head/neck attachment
+  Else
+    VRIK.VrikSetSetting("enableHead", _bTrackHead as int)
+  EndIf
   If (_iTrackHands > 0)
     VRIK.VrikSetSetting("enableLeftArm", 1)
     VRIK.VrikSetSetting("enableRightArm", 1)
@@ -1510,40 +1829,50 @@ Function ApplyConfigsVRIK(bool abEnabled)
     VRIK.VrikSetSetting("enableInteractiveHands", 0)
   EndIf
   VRIK.VrikSetSetting("hidePlayerHeadDistance", _fDistHideHead)
+  Debug.Trace("[SLP_VR_CAMERA] script=0.4.12 owner_scoped mode=" + POVModeVR + " movement=" + Game.IsMovementControlsEnabled() + " looking=" + Game.IsLookingControlsEnabled())
   VRIK.VrikSetSetting("lockHmdToBody", _iLockHmdToBody)
   VRIK.VrikSetSetting("lockHmdMinThreshold", _fLockHmdDistance)
   VRIK.VrikSetSetting("lockHmdMaxThreshold", _fLockHmdTolerance)
   VRIK.VrikSetSetting("lockHmdSpeed", _fLockHmdSpeed)
   ; Other Configs
   _bAnimatingVR = true
+  RegisterForModEvent("SLVR_CameraRecover", "OnVRCameraRecovery")
+  If (changingMode)
+    RequestPositioningVRIK()
+    TickPositioningVRIK()
+  EndIf
   _AudioCategoryFST.Mute()
   _AudioCategoryNPCFST.Mute()
 EndFunction
 
+ ; Keep the old public signature for external callers; the alias uses Tick instead.
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
 int Function UpdatePositioningVRIK(int VRIKRestoreInTicks)
-  If ((!_bAnimatingVR) || (POVModeVR != VRIK_FPP_FREE))
-    return 0
-  EndIf
-  Actor PlayerRef = Game.GetPlayer()
-  VRIK.VrikSetSetting("lockRotationAngle", PlayerRef.GetAngleZ())
-  VRIK.VrikSetSetting("lockPositionX", PlayerRef.X)
-  VRIK.VrikSetSetting("lockPositionY", PlayerRef.Y)
-  VRIK.VrikSetSetting("lockPositionZ", PlayerRef.Z)
-  VRIK.VrikSetSetting("lockPosition", 2)
-  VRIK.VrikSetSetting("rotateHmdToBodySeconds", 1.5)
-  VRIK.VrikSetSetting("lockHmdToBody", 1) ;temp override
-  If (VRIKRestoreInTicks < 3)
-    VRIKRestoreInTicks = 3 ; t=1.5s
-  EndIf
-  return VRIKRestoreInTicks
+  RequestPositioningVRIK()
+  return 0
 EndFunction
 
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
 Function RestoreHmdVRIK()
-  If ((!_bAnimatingVR) || (POVModeVR != VRIK_FPP_FREE))
+  If (!_bAnimatingVR || !HasVRIK || POVModeVR != VRIK_FPP_FREE)
     return
   EndIf
+  _VRAlignActive = false
+  _VRFastAlignActive = false
+  _VRFastAlignUntil = 0.0
+  UnregisterForUpdate()
+  _VRAlignUntil = 0.0
   VRIK.VrikSetSetting("lockHmdToBody", 2)
-  VRIK.VrikSetSetting("lockPosition", 0)
+  ; Preserve the native scene body anchor while unlocking the headset.
+  VRIK.VrikSetSetting("enableHead", TrackHead as int)
+  VRIK.VrikSetSetting("enableLeftArm", (TrackHands > 0) as int)
+  VRIK.VrikSetSetting("enableRightArm", (TrackHands > 0) as int)
+  If (TrackHands > 0)
+    VRIK.VrikSetSetting("enableInteractiveHands", TrackHands - 1)
+  Else
+    VRIK.VrikSetSetting("enableInteractiveHands", 0)
+  EndIf
+  Debug.Trace("[SLP_VR_CAMERA] temporary alignment released")
 EndFunction
 
 Function DoWhiteOutEfffect(int aiOrgasms)
@@ -1616,10 +1945,19 @@ EndProperty
 
 ; VRIK
 int Property POVModeVR hidden
+  ; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
   int Function Get()
-    return GetSettingInt("iPOVModeVR")
+    int mode = GetSettingInt("iPOVModeVR")
+    If (mode == VRIK_FPP_FREE)
+      return VRIK_FPP_HMD
+    EndIf
+    return mode
   EndFunction
+  ; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
   Function Set(int aiSet)
+    If (CheckForSkyrimVR() && aiSet == VRIK_FPP_FREE)
+      aiSet = VRIK_FPP_HMD
+    EndIf
     SetSettingInt("iPOVModeVR", aiSet)
   EndFunction
 EndProperty

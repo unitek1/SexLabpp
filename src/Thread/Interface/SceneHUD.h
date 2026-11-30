@@ -67,6 +67,12 @@ namespace Thread::Interface
         ~SceneHUD();
 
         static void __stdcall RenderCallback();
+        static void __stdcall PassiveHUDCallback();
+        static void DrawPassiveHUD();
+        void RenderOverlays();
+
+        // A HUD callback runs even when no Framework menu window is open.
+        std::unique_ptr<SKSEMenuFramework::Model::HudElement> _passiveHUD;
         void Render();
 
         RE::TESQuest* _linkedThread{};

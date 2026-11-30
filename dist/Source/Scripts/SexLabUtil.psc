@@ -1,3 +1,8 @@
+; VR PATCH REVIEW: Official P+ 2.19.0 compatibility layer.
+; Native HUD routing is owned by SexLabUtil.dll; no Framework replacement is required.
+; Scene options use Settings.yaml through the existing P+ save mechanism.
+; Camera/body state must be restored when leaving a scene; preserve user body/arm scale.
+; See REVIEW.md and review/ for the exact upstream comparison and native ownership.
 ScriptName SexLabUtil Hidden
 {
 	Public Misc Utility and Convenience
@@ -130,9 +135,21 @@ string[] function ActorNames(Actor[] ActorRefs) global
     return ret
 EndFunction
 
+; Keep the original desktop free camera; route VR through the VRIK view modes.
 Function ToggleFreeCamera(int aiForceState = -1) global
 	;[-1:Toggle, 0:TFC_STAYS_OFF, 1:TFC_STAYS_ON]
 	bool bVRMode = GetConfig().HasVRIK
+	; VR does not use the desktop free-camera state (3) for detached VRIK POV.
+	If (bVRMode)
+		sslSystemConfig config = GetConfig()
+		bool detached = config.POVModeVR == config.VRIK_TPP_FREE
+		If ((detached && aiForceState != 1) || (!detached && aiForceState == 0))
+			config.SetPOVModeVRIK(config.VRIK_FPP_HMD)
+		ElseIf (!detached && aiForceState != 0)
+			config.SetPOVModeVRIK(config.VRIK_TPP_FREE)
+		EndIf
+		return
+	EndIf
 	If (Game.GetCameraState() == 3)
 		If (aiForceState != 1)
 			If (!bVRMode)
@@ -172,6 +189,7 @@ Function ForceThirdPerson() global
 	EndIf
 EndFunction
 
+; Preserve desktop controls and apply the separate VR input policy.
 Function SetActorMovement(Actor akActor, int aiMovement) global
 	;[0:MOVEMENT_RELEASE, 1:MOVEMENT_UNLOCK, 2:MOVEMENT_LOCK]
 	If ((!akActor) || (aiMovement < 0) || (aiMovement > 2))
@@ -190,7 +208,17 @@ Function SetActorMovement(Actor akActor, int aiMovement) global
 	If (aiMovement == 2) ;LOCK
 		bool bVRTPP = bVRMode && (GetConfig().POVModeVR == 2) ;VRIK_TPP_FREE
 		Game.SetPlayerAIDriven(!bVRTPP)
-		Game.DisablePlayerControls(abMovement=!bVRTPP, abCamSwitch=true, abSneaking=true, abMenu=false)
+		If (bVRMode)
+			; Match SexLab 1.63 VR Lock/Switch3rdPerson input flags.
+			; Keep native stick movement/turning and HMD looking enabled.
+			; AI-driven is true only for locked first person, false for detached third.
+			bool lookBefore = Game.IsLookingControlsEnabled()
+			Game.EnablePlayerControls(abMovement=true, abFighting=false, abCamSwitch=false, abLooking=true, abSneaking=false, abMenu=true, abActivate=false, abJournalTabs=true)
+			Game.DisablePlayerControls(abMovement=false, abFighting=true, abCamSwitch=true, abLooking=false, abSneaking=true, abMenu=false, abActivate=true, abJournalTabs=false)
+			Debug.Trace("[SLP_VR_CAMERA] controls mode=" + GetConfig().POVModeVR + " look_before=" + lookBefore + " look_after=" + Game.IsLookingControlsEnabled() + " movement=" + Game.IsMovementControlsEnabled())
+		Else
+			Game.DisablePlayerControls(abMovement=!bVRTPP, abCamSwitch=true, abSneaking=true, abMenu=false)
+		EndIf
 	Else
 		Game.SetPlayerAIDriven(false)
 		If (aiMovement == 1) ;UNLOCK
@@ -443,3 +471,6 @@ endFunction
 function EnableFreeCamera(bool Enabling = true, float sucsm = 5.0) global
 	return ToggleFreeCamera(Enabling as int)
 endFunction
+
+; 0.4.23: receipt-cached real tracking direction; taps/uncertain samples unchanged.
+string Function ResolveVRGesture(string original, float presses) global native

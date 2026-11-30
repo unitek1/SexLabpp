@@ -92,7 +92,7 @@ option_end()
 
 -- Dependencies & Includes
 -- https://github.com/xmake-io/xmake-repo/tree/dev
-add_requires("yaml-cpp", "magic_enum", "glaze", "simpleini", "glm", "eigen")
+add_requires("yaml-cpp", "magic_enum", "glaze", "simpleini", "glm", "eigen", "nlohmann_json")
 
 -- policies
 set_policy("package.requires_lock", true)
@@ -160,7 +160,7 @@ target(PROJECT_NAME)
                      "lib/CommonLibSSE-NG/licenses/LICENSE-MIT.txt", {prefixdir = "SexLab/Licenses/CommonLibSSE-NG"})
 
     -- Dependencies
-    add_packages("yaml-cpp", "magic_enum", "glaze", "simpleini", "glm", "eigen")
+    add_packages("yaml-cpp", "magic_enum", "glaze", "simpleini", "glm", "eigen", "nlohmann_json")
 
     -- CommonLibSSE
     add_deps("commonlibsse-ng")
@@ -177,6 +177,7 @@ target(PROJECT_NAME)
     -- Source files
     set_pcxxheader("src/PCH.h")
     add_files("src/**.cpp")
+    add_syslinks("d3d11", "d3dcompiler")
     add_headerfiles("src/**.h")
     add_includedirs("src")
 

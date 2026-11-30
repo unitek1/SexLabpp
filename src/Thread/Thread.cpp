@@ -1,4 +1,6 @@
 #include "Thread.h"
+#include "AnimObject/SceneBridge.h"
+#include "Util/VRCamera.h"
 
 #include "Registry/Library.h"
 #include "Registry/Util/RayCast/Offsets.h"
@@ -45,6 +47,8 @@ namespace Thread
                 if (!a_preservePreparedActors && instance->GetPosition(RE::PlayerCharacter::GetSingleton())) {
                     Hooks::SetWeaponDrawBlocked(false);
                 }
+                if (instance->GetPosition(RE::PlayerCharacter::GetSingleton()))
+                    SLVR::ClearPlayer(RE::PlayerCharacter::GetSingleton());
                 instance->ReleaseAnimations();
                 return true;
             });
@@ -97,6 +101,8 @@ namespace Thread
         if (!HasInstanceNiSurface()) {
             Interaction::NiSurface::Manager::Register(linkedQst->formID, *activeAssignment, activeScene);
         }
+        if (GetPosition(RE::PlayerCharacter::GetSingleton()))
+            SLVR::ClearPlayer(RE::PlayerCharacter::GetSingleton());
         fixedLengthTimer.state = FixedLengthTimer::State::Stopped;
         activeStage = a_nextStage;
         ReleaseAnimations();
@@ -220,6 +226,9 @@ namespace Thread
         const auto actor = activeAssignment->at(a_position);
         const auto& position = activeStage->positions[a_position];
         const auto& coordinate = position.offset.ApplyReturn(baseCoordinates);
+        SLVR::UpdatePlayerPlacement(actor, coordinate.AsNiPoint(), coordinate.rotation);
+        if (VRCamera::PlaceBody(actor, coordinate.AsNiPoint(), coordinate.rotation))
+            return;
         constexpr float positionToleranceSquared = 0.25f;
         constexpr float rotationTolerance = 0.008726646f;
         constexpr float fullRotation = 6.283185307f;
@@ -277,7 +286,7 @@ namespace Thread
             activeScene->furnitureOffset.Apply(baseCoordinates);
             RealignActors();
 
-        // position offset
+            // position offset
         } else {
             const auto it = std::find_if(activeAssignment->begin(), activeAssignment->end(),
                 [&](RE::Actor* a) { return a && a->GetFormID() == actorFormId; });
@@ -522,7 +531,7 @@ namespace Thread
     {
         if (auto* sceneHUD = Interface::SceneHUD::GetSingleton().GetForThread(linkedQst))
             sceneHUD->RefreshStageOffsets();
-            Interface::StageSelectMenu::GetSingleton().RefreshSceneGraphView(linkedQst);
+        Interface::StageSelectMenu::GetSingleton().RefreshSceneGraphView(linkedQst);
     }
 
     bool Instance::OpenStageSelectMenuImpl()

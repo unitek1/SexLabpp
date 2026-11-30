@@ -1,3 +1,8 @@
+; VR PATCH REVIEW: Official P+ 2.19.0 compatibility layer.
+; Native HUD routing is owned by SexLabUtil.dll; no Framework replacement is required.
+; Scene options use Settings.yaml through the existing P+ save mechanism.
+; Camera/body state must be restored when leaving a scene; preserve user body/arm scale.
+; See REVIEW.md and review/ for the exact upstream comparison and native ownership.
 ScriptName sslActorAlias extends ReferenceAlias
 {
 	Alias Script for Actors which are animated by a SexLab Thread
@@ -405,13 +410,15 @@ bool Function SetActor(Actor ProspectRef)
 	return false
 EndFunction
 
+; Bind camera ownership to the player scene before applying the selected VR view.
 Function NativeActorLockApplied()
 	If (_ActorLocked)
 		return
 	EndIf
 	_Thread.UpdateAnimatingActorMovement(_ActorRef) ;MOVEMENT_LOCK
 	If (_ActorRef == _PlayerRef)
-		_Config.ToggleVRIK(true, _Config.VRIK_FPP_HMD)
+		_Config.BindVRSceneThread(_Thread)
+		_Config.ToggleVRIK(true, _Config.POVModeVR)
 		If(_Config.AutoTFC)
 			SexLabUtil.ToggleFreeCamera(1) ;TFC_ON
 		EndIf
@@ -544,6 +551,7 @@ EndFunction
 /;
 
 State Paused
+	; Apply player-scene camera ownership while retaining actor locking.
 	Function LockActor()
 		If (_ActorLocked)
 			return
@@ -554,7 +562,8 @@ State Paused
 		_ActorRef.SetAnimationVariableBool("bHumanoidFootIKDisable", 1)
 		_Thread.UpdateAnimatingActorMovement(_ActorRef) ;MOVEMENT_LOCK
 		If (_ActorRef == _PlayerRef)
-			_Config.ToggleVRIK(true, _Config.VRIK_FPP_HMD)
+			_Config.BindVRSceneThread(_Thread)
+			_Config.ToggleVRIK(true, _Config.POVModeVR)
 			If(_Config.AutoTFC)
 				SexLabUtil.ToggleFreeCamera(1) ;TFC_ON
 			EndIf
@@ -619,12 +628,13 @@ State Paused
 		EndIf
 	EndFunction
 
+	; Release only the current scene owner; delayed cleanup must not reset another scene.
 	Function UnlockActor()
 		_ActorRef.SetAnimationVariableInt("IsNPC", _AnimVarIsNPC)
 		_ActorRef.SetAnimationVariableBool("bHumanoidFootIKDisable", _AnimVarbHumanoidFootIKDisable)
 		If (_ActorRef == _PlayerRef)
 			SexLabUtil.ToggleFreeCamera(0) ;TFC_OFF
-			_Config.ToggleVRIK(false)
+			_Config.ReleaseVRSceneThread(_Thread, "UnlockActor")
 		EndIf
 		SetActorCollisions(true)
 		_ActorRef.SetFactionRank(_AnimatingFaction, 0)
@@ -750,9 +760,13 @@ State Animating
 		ResolveStraponImpl()
 	EndFunction
 
+	; Refresh temporary VR alignment alongside the existing scene update.
 	Event OnUpdate()
 		If ((_Thread.GetStatus() != _Thread.STATUS_INSCENE) || (GetState() != STATE_PLAYING))
 			return
+		EndIf
+		If (_ActorRef == _PlayerRef)
+			_Config.TickPositioningVRIKForThread(_Thread)
 		EndIf
 		If (SexLabUtil.IsGamePausedOrFrozen())
 			RegisterForSingleUpdate(UPDATE_INTERVAL)
@@ -784,20 +798,6 @@ State Animating
 			RefreshLovenseActions()
 		Else
 			_LoopLovenseDelay -= UPDATE_INTERVAL
-		EndIf
-		; VRIK (Comeback: Is this always needed or upon offset changes only?) (How does this interfere with POV switching?)
-		If ((_ActorRef == _PlayerRef) && (_Config.POVModeVR == _Config.VRIK_FPP_FREE))
-			_VRIKRestoreInTicks = _Config.UpdatePositioningVRIK(_VRIKRestoreInTicks)
-			If (_VRIKRestoreInTicks < 0)
-				_VRIKRestoreInTicks = 0
-				_Config.RestoreHmdVRIK()
-			EndIf
-			If (_VRIKRestoreInTicks > 0)
-				_VRIKRestoreInTicks -= 1
-				If _VRIKRestoreInTicks <= 1
-					_VRIKRestoreInTicks = -1
-				EndIf
-			EndIf
 		EndIf
 		; Loop
 		_LoopVoiceDelay += UPDATE_INTERVAL
@@ -1108,7 +1108,11 @@ Function Setup()
 EndFunction
 
 ; Initialize will clear the alias and reset all of the data accordingly
+; Release stale player-scene ownership before clearing the alias.
 Function Initialize()
+	If (_ActorRef && _ActorRef == _PlayerRef)
+		_Config.ReleaseVRSceneThread(_Thread, "Initialize")
+	EndIf
 	UnregisterForAllModEvents()
 	TryToClear()
 	; Forms

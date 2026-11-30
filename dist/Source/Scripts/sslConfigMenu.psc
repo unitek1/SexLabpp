@@ -1,3 +1,8 @@
+; VR PATCH REVIEW: Official P+ 2.19.0 compatibility layer.
+; Native HUD routing is owned by SexLabUtil.dll; no Framework replacement is required.
+; Scene options use Settings.yaml through the existing P+ save mechanism.
+; Camera/body state must be restored when leaving a scene; preserve user body/arm scale.
+; See REVIEW.md and review/ for the exact upstream comparison and native ownership.
 scriptname sslConfigMenu extends SKI_ConfigBase
 {
 	Skyrim SexLab Mod Configuration Menu
@@ -112,7 +117,9 @@ Event OnConfigInit()
 	_toggleGroup[2] = "$SSL_Everything"
 EndEvent
 
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
 Event OnConfigOpen()
+	EnsureVRPage()
 	If(PlayerRef.GetLeveledActorBase().GetSex() == 0)
 		Pages[0] = "$SSL_SexJournal"
 	Else
@@ -159,6 +166,7 @@ endEvent
 ; --- Config Pages						                        --- ;
 ; ------------------------------------------------------- ;
 
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
 Event OnPageReset(string page)
 	If (!SystemAlias.IsInstalled)
 		InstallMenu()
@@ -188,6 +196,8 @@ Event OnPageReset(string page)
 			PlayerHotkeys()
 		ElseIf (page == "$SSL_RebuildClean")
 			RebuildClean()
+		ElseIf (page == VR_SCENE_PAGE)
+			VRSceneOptionsPage()
 		EndIf
 	EndIf
 EndEvent
@@ -1775,3 +1785,574 @@ function ResetAllQuests()
 endFunction
 function ResetQuest(Quest QuestRef)
 endFunction
+
+; Add scene options only in Skyrim VR; retain the original desktop MCM pages.
+Function EnsureVRPage()
+ ; Keep the original AE/SE MCM page list; these controls only exist in VR.
+ If (!sslSystemConfig.CheckForSkyrimVR())
+  return
+ EndIf
+ If (Pages.Find(VR_SCENE_PAGE) < 0)
+  Pages = PapyrusUtil.PushString(Pages, VR_SCENE_PAGE)
+ EndIf
+EndFunction
+
+; VR scene controls. Normal SexLab Settings.yaml persistence.
+String Property VR_SCENE_PAGE = "VR Scene Options" AutoReadOnly Hidden
+
+; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
+Function VRSceneOptionsPage()
+	SetCursorFillMode(TOP_TO_BOTTOM)
+	AddHeaderOption("VR Scene Options")
+	String[] options = VRHandTrackingChoices()
+	int index = PapyrusUtil.ClampInt(sslSystemConfig.GetSettingInt("iTrackHandsVR"), 0, 2)
+	AddMenuOptionST("VR_HandTracking", "Hand tracking (fixed first person)", options[index])
+	AddToggleOptionST("VR_PLANCK", "Suppress participant PLANCK", sslSystemConfig.GetSettingBool("bVRSuppressPLANCK"))
+	AddToggleOptionST("VR_HIGGS", "Suppress HIGGS hand collisions", sslSystemConfig.GetSettingBool("bVRSuppressHIGGSHands"))
+	AddHeaderOption("Camera and head visibility")
+	AddToggleOptionST("VR_CFG_bVRPoseEnabled", "Enable camera tilt", sslSystemConfig.GetSettingBool("bVRPoseEnabled"))
+	AddSliderOptionST("VR_CFG_fVRPoseMaxTiltDegrees", "Maximum camera tilt", sslSystemConfig.GetSettingFlt("fVRPoseMaxTiltDegrees"), "{2}")
+	AddSliderOptionST("VR_CFG_fVRPoseSmoothingSeconds", "Tilt smoothing time", sslSystemConfig.GetSettingFlt("fVRPoseSmoothingSeconds"), "{2}")
+	AddToggleOptionST("VR_CFG_bVRPoseRealityGestures", "Real-world gesture directions", sslSystemConfig.GetSettingBool("bVRPoseRealityGestures"))
+	AddToggleOptionST("VR_CFG_bVRPoseAlignEyes", "Align view to eyes", sslSystemConfig.GetSettingBool("bVRPoseAlignEyes"))
+	AddKeyMapOptionST("VR_CFG_iVRPoseToggleKey", "Camera tilt toggle key", sslSystemConfig.GetSettingInt("iVRPoseToggleKey"))
+	AddToggleOptionST("VR_CFG_bVRHeadForceHide", "Always hide first-person head", sslSystemConfig.GetSettingBool("bVRHeadForceHide"))
+	AddToggleOptionST("VR_CFG_bVRHeadDistanceHide", "Distance-based head hiding", sslSystemConfig.GetSettingBool("bVRHeadDistanceHide"))
+	AddToggleOptionST("VR_CFG_bVRPoseCenteredStickTurn", "Centered first-person stick turn", sslSystemConfig.GetSettingBool("bVRPoseCenteredStickTurn"))
+	AddSliderOptionST("VR_CFG_fVRPoseStickDegreesPerSecond", "First-person stick turn speed", sslSystemConfig.GetSettingFlt("fVRPoseStickDegreesPerSecond"), "{2}")
+	AddHeaderOption("Animation objects")
+	AddInputOptionST("VR_CFG_sVRAnimObjectWorldOverrides", "Scene-space object overrides", sslSystemConfig.GetSettingStr("sVRAnimObjectWorldOverrides"))
+	AddInputOptionST("VR_CFG_sVRAnimObjectBoneOverrides", "Skeleton object overrides", sslSystemConfig.GetSettingStr("sVRAnimObjectBoneOverrides"))
+	AddToggleOptionST("VR_Advanced", "Show advanced settings", _VRAdvanced)
+	If (_VRAdvanced)
+		AddHeaderOption("Advanced tracking and diagnostics")
+		AddSliderOptionST("VR_CFG_fVRPoseDeadzoneDegrees", "Tilt dead zone", sslSystemConfig.GetSettingFlt("fVRPoseDeadzoneDegrees"), "{2}")
+		AddToggleOptionST("VR_CFG_bVRPoseUseEyeBindFrame", "Use eye bind orientation", sslSystemConfig.GetSettingBool("bVRPoseUseEyeBindFrame"))
+		AddSliderOptionST("VR_CFG_fVRPoseReturnEyeLimit", "First-person return limit", sslSystemConfig.GetSettingFlt("fVRPoseReturnEyeLimit"), "{2}")
+		AddToggleOptionST("VR_CFG_bVRPoseApplyEyeTranslation", "Apply eye position correction", sslSystemConfig.GetSettingBool("bVRPoseApplyEyeTranslation"))
+		AddSliderOptionST("VR_CFG_fVRPoseMaxEyeCorrection", "Maximum eye correction", sslSystemConfig.GetSettingFlt("fVRPoseMaxEyeCorrection"), "{2}")
+		AddSliderOptionST("VR_CFG_fVRPoseMaxHeadDistance", "Tracking distance limit", sslSystemConfig.GetSettingFlt("fVRPoseMaxHeadDistance"), "{2}")
+		AddSliderOptionST("VR_CFG_fVRPoseDistanceGraceSeconds", "Distance fault grace", sslSystemConfig.GetSettingFlt("fVRPoseDistanceGraceSeconds"), "{2}")
+		AddSliderOptionST("VR_CFG_fVRPosePositionSettleSeconds", "Tracking settle time", sslSystemConfig.GetSettingFlt("fVRPosePositionSettleSeconds"), "{2}")
+		AddSliderOptionST("VR_CFG_fVRPoseRecoveryStableSeconds", "Recovery stable time", sslSystemConfig.GetSettingFlt("fVRPoseRecoveryStableSeconds"), "{2}")
+		AddSliderOptionST("VR_CFG_fVRPoseRecoveryTimeoutSeconds", "Recovery timeout", sslSystemConfig.GetSettingFlt("fVRPoseRecoveryTimeoutSeconds"), "{2}")
+		AddToggleOptionST("VR_CFG_bVRPoseDiagnosticTrace", "Detailed camera diagnostics", sslSystemConfig.GetSettingBool("bVRPoseDiagnosticTrace"))
+		AddSliderOptionST("VR_CFG_fVRHeadDistanceHysteresis", "Head hiding hysteresis", sslSystemConfig.GetSettingFlt("fVRHeadDistanceHysteresis"), "{2}")
+	EndIf
+	AddTextOption("Settings saved", "When saving the game", OPTION_FLAG_DISABLED)
+EndFunction
+
+; VR PATCH: Keep this scene/camera bridge synchronized with the native VR owner.
+; See review/papyrus.patch for the original P+ implementation and exact changes.
+String[] Function VRHandTrackingChoices()
+ String[] options = new String[3]
+ options[0] = "Animation"
+ options[1] = "Controllers"
+ options[2] = "Controllers + interactive hands"
+ return options
+EndFunction
+
+State VR_HandTracking
+ ; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
+ Event OnMenuOpenST()
+  SetMenuDialogOptions(VRHandTrackingChoices())
+  SetMenuDialogStartIndex(PapyrusUtil.ClampInt(sslSystemConfig.GetSettingInt("iTrackHandsVR"), 0, 2))
+  SetMenuDialogDefaultIndex(1)
+ EndEvent
+ ; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
+ Event OnMenuAcceptST(int aiIndex)
+  If (aiIndex >= 0 && aiIndex < 3)
+   sslSystemConfig.SetSettingInt("iTrackHandsVR", aiIndex)
+   ForcePageReset()
+  EndIf
+ EndEvent
+ ; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
+ Event OnHighlightST()
+  SetInfoText("Fixed first person only. Applies at the next scene or POV setup. Free third person keeps animation-controlled arms. HIGGS collision suppression is independent.")
+ EndEvent
+EndState
+
+State VR_PLANCK
+ ; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
+ Event OnSelectST()
+  bool enabled = !sslSystemConfig.GetSettingBool("bVRSuppressPLANCK")
+  sslSystemConfig.SetSettingBool("bVRSuppressPLANCK", enabled)
+  ForcePageReset()
+ EndEvent
+ ; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
+ Event OnHighlightST()
+  SetInfoText("On: temporarily exclude participating NPCs from PLANCK. Off: release this patch's exclusion requests. Changes apply during the scene; global PLANCK settings are unchanged.")
+ EndEvent
+EndState
+
+State VR_HIGGS
+ ; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
+ Event OnSelectST()
+  bool enabled = !sslSystemConfig.GetSettingBool("bVRSuppressHIGGSHands")
+  sslSystemConfig.SetSettingBool("bVRSuppressHIGGSHands", enabled)
+  ForcePageReset()
+ EndEvent
+ ; VR compatibility: coordinate scene settings and camera ownership; see review/papyrus.patch.
+ Event OnHighlightST()
+  SetInfoText("On: suppress physical hands, weapons and held bodies in player scenes. Off: restore what this patch suppressed at the next physics step. Visual hand tracking is separate.")
+ EndEvent
+EndState
+
+; UI expansion is local to the MCM page and does not change runtime settings.
+bool _VRAdvanced = false
+State VR_Advanced
+    Event OnSelectST()
+        _VRAdvanced = !_VRAdvanced
+        ForcePageReset()
+    EndEvent
+EndState
+
+; Rotate first-person viewing space to follow the animated body. Disable to keep the normal upright VR view.
+State VR_CFG_bVRPoseEnabled
+	Event OnSelectST()
+		sslSystemConfig.SetSettingBool("bVRPoseEnabled", !sslSystemConfig.GetSettingBool("bVRPoseEnabled"))
+		ForcePageReset()
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingBool("bVRPoseEnabled", true)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Rotate first-person viewing space to follow the animated body. Disable to keep the normal upright VR view.")
+	EndEvent
+EndState
+
+; Limits the tilt angle. 180 permits inverted poses; smaller limits keep more of the view upright.
+State VR_CFG_fVRPoseMaxTiltDegrees
+	Event OnSliderOpenST()
+		SetSliderDialogStartValue(sslSystemConfig.GetSettingFlt("fVRPoseMaxTiltDegrees"))
+		SetSliderDialogDefaultValue(180.0)
+		SetSliderDialogRange(0.0, 180.0)
+		SetSliderDialogInterval(5.0)
+	EndEvent
+	Event OnSliderAcceptST(float value)
+		sslSystemConfig.SetSettingFlt("fVRPoseMaxTiltDegrees", value)
+		SetSliderOptionValueST(value, "{2}")
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingFlt("fVRPoseMaxTiltDegrees", 180.0)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Limits the tilt angle. 180 permits inverted poses; smaller limits keep more of the view upright.")
+	EndEvent
+EndState
+
+; Blends camera tilt changes instead of snapping immediately. Larger values make orientation changes slower.
+State VR_CFG_fVRPoseSmoothingSeconds
+	Event OnSliderOpenST()
+		SetSliderDialogStartValue(sslSystemConfig.GetSettingFlt("fVRPoseSmoothingSeconds"))
+		SetSliderDialogDefaultValue(0.25)
+		SetSliderDialogRange(0.0, 3.0)
+		SetSliderDialogInterval(0.05)
+	EndEvent
+	Event OnSliderAcceptST(float value)
+		sslSystemConfig.SetSettingFlt("fVRPoseSmoothingSeconds", value)
+		SetSliderOptionValueST(value, "{2}")
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingFlt("fVRPoseSmoothingSeconds", 0.25)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Blends camera tilt changes instead of snapping immediately. Larger values make orientation changes slower.")
+	EndEvent
+EndState
+
+; Ignores small changes in body tilt to reduce unwanted camera rocking.
+State VR_CFG_fVRPoseDeadzoneDegrees
+	Event OnSliderOpenST()
+		SetSliderDialogStartValue(sslSystemConfig.GetSettingFlt("fVRPoseDeadzoneDegrees"))
+		SetSliderDialogDefaultValue(8.0)
+		SetSliderDialogRange(0.0, 45.0)
+		SetSliderDialogInterval(1.0)
+	EndEvent
+	Event OnSliderAcceptST(float value)
+		sslSystemConfig.SetSettingFlt("fVRPoseDeadzoneDegrees", value)
+		SetSliderOptionValueST(value, "{2}")
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingFlt("fVRPoseDeadzoneDegrees", 8.0)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Ignores small changes in body tilt to reduce unwanted camera rocking.")
+	EndEvent
+EndState
+
+; Interpret direction gestures in real tracking space, so forward stays forward when your camera is sideways or upside down.
+State VR_CFG_bVRPoseRealityGestures
+	Event OnSelectST()
+		sslSystemConfig.SetSettingBool("bVRPoseRealityGestures", !sslSystemConfig.GetSettingBool("bVRPoseRealityGestures"))
+		ForcePageReset()
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingBool("bVRPoseRealityGestures", true)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Interpret direction gestures in real tracking space, so forward stays forward when your camera is sideways or upside down.")
+	EndEvent
+EndState
+
+; Uses the skeleton eye reference for camera orientation; intended to keep the view facing the animated head direction.
+State VR_CFG_bVRPoseUseEyeBindFrame
+	Event OnSelectST()
+		sslSystemConfig.SetSettingBool("bVRPoseUseEyeBindFrame", !sslSystemConfig.GetSettingBool("bVRPoseUseEyeBindFrame"))
+		ForcePageReset()
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingBool("bVRPoseUseEyeBindFrame", true)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Uses the skeleton eye reference for camera orientation; intended to keep the view facing the animated head direction.")
+	EndEvent
+EndState
+
+; Advanced: bounded eye alignment allowed when returning from third person. This does not teleport the physical player.
+State VR_CFG_fVRPoseReturnEyeLimit
+	Event OnSliderOpenST()
+		SetSliderDialogStartValue(sslSystemConfig.GetSettingFlt("fVRPoseReturnEyeLimit"))
+		SetSliderDialogDefaultValue(128.0)
+		SetSliderDialogRange(32.0, 128.0)
+		SetSliderDialogInterval(1.0)
+	EndEvent
+	Event OnSliderAcceptST(float value)
+		sslSystemConfig.SetSettingFlt("fVRPoseReturnEyeLimit", value)
+		SetSliderOptionValueST(value, "{2}")
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingFlt("fVRPoseReturnEyeLimit", 128.0)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Advanced: bounded eye alignment allowed when returning from third person. This does not teleport the physical player.")
+	EndEvent
+EndState
+
+; Places the view near the animated eye anchor rather than leaving it near the neck or chest in tilted poses.
+State VR_CFG_bVRPoseAlignEyes
+	Event OnSelectST()
+		sslSystemConfig.SetSettingBool("bVRPoseAlignEyes", !sslSystemConfig.GetSettingBool("bVRPoseAlignEyes"))
+		ForcePageReset()
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingBool("bVRPoseAlignEyes", true)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Places the view near the animated eye anchor rather than leaving it near the neck or chest in tilted poses.")
+	EndEvent
+EndState
+
+; Applies the calculated positional eye correction. Disable only for diagnosis while retaining orientation tilt.
+State VR_CFG_bVRPoseApplyEyeTranslation
+	Event OnSelectST()
+		sslSystemConfig.SetSettingBool("bVRPoseApplyEyeTranslation", !sslSystemConfig.GetSettingBool("bVRPoseApplyEyeTranslation"))
+		ForcePageReset()
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingBool("bVRPoseApplyEyeTranslation", true)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Applies the calculated positional eye correction. Disable only for diagnosis while retaining orientation tilt.")
+	EndEvent
+EndState
+
+; Advanced: limits positional eye correction in game units; bounds unexpected skeleton offsets.
+State VR_CFG_fVRPoseMaxEyeCorrection
+	Event OnSliderOpenST()
+		SetSliderDialogStartValue(sslSystemConfig.GetSettingFlt("fVRPoseMaxEyeCorrection"))
+		SetSliderDialogDefaultValue(32.0)
+		SetSliderDialogRange(1.0, 64.0)
+		SetSliderDialogInterval(1.0)
+	EndEvent
+	Event OnSliderAcceptST(float value)
+		sslSystemConfig.SetSettingFlt("fVRPoseMaxEyeCorrection", value)
+		SetSliderOptionValueST(value, "{2}")
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingFlt("fVRPoseMaxEyeCorrection", 32.0)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Advanced: limits positional eye correction in game units; bounds unexpected skeleton offsets.")
+	EndEvent
+EndState
+
+; Advanced: distance used to detect sustained camera/head misalignment and request a bounded recovery.
+State VR_CFG_fVRPoseMaxHeadDistance
+	Event OnSliderOpenST()
+		SetSliderDialogStartValue(sslSystemConfig.GetSettingFlt("fVRPoseMaxHeadDistance"))
+		SetSliderDialogDefaultValue(64.0)
+		SetSliderDialogRange(32.0, 128.0)
+		SetSliderDialogInterval(1.0)
+	EndEvent
+	Event OnSliderAcceptST(float value)
+		sslSystemConfig.SetSettingFlt("fVRPoseMaxHeadDistance", value)
+		SetSliderOptionValueST(value, "{2}")
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingFlt("fVRPoseMaxHeadDistance", 64.0)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Advanced: distance used to detect sustained camera/head misalignment and request a bounded recovery.")
+	EndEvent
+EndState
+
+; Advanced: tolerate brief distance excursions during animation transitions before requesting recovery.
+State VR_CFG_fVRPoseDistanceGraceSeconds
+	Event OnSliderOpenST()
+		SetSliderDialogStartValue(sslSystemConfig.GetSettingFlt("fVRPoseDistanceGraceSeconds"))
+		SetSliderDialogDefaultValue(0.4)
+		SetSliderDialogRange(0.1, 2.0)
+		SetSliderDialogInterval(0.05)
+	EndEvent
+	Event OnSliderAcceptST(float value)
+		sslSystemConfig.SetSettingFlt("fVRPoseDistanceGraceSeconds", value)
+		SetSliderOptionValueST(value, "{2}")
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingFlt("fVRPoseDistanceGraceSeconds", 0.4)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Advanced: tolerate brief distance excursions during animation transitions before requesting recovery.")
+	EndEvent
+EndState
+
+; Advanced: wait for stable tracking before applying camera correction.
+State VR_CFG_fVRPosePositionSettleSeconds
+	Event OnSliderOpenST()
+		SetSliderDialogStartValue(sslSystemConfig.GetSettingFlt("fVRPosePositionSettleSeconds"))
+		SetSliderDialogDefaultValue(0.35)
+		SetSliderDialogRange(0.1, 2.0)
+		SetSliderDialogInterval(0.05)
+	EndEvent
+	Event OnSliderAcceptST(float value)
+		sslSystemConfig.SetSettingFlt("fVRPosePositionSettleSeconds", value)
+		SetSliderOptionValueST(value, "{2}")
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingFlt("fVRPosePositionSettleSeconds", 0.35)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Advanced: wait for stable tracking before applying camera correction.")
+	EndEvent
+EndState
+
+; Advanced: require stable tracking after recovery before resuming camera tilt.
+State VR_CFG_fVRPoseRecoveryStableSeconds
+	Event OnSliderOpenST()
+		SetSliderDialogStartValue(sslSystemConfig.GetSettingFlt("fVRPoseRecoveryStableSeconds"))
+		SetSliderDialogDefaultValue(0.5)
+		SetSliderDialogRange(0.2, 2.0)
+		SetSliderDialogInterval(0.05)
+	EndEvent
+	Event OnSliderAcceptST(float value)
+		sslSystemConfig.SetSettingFlt("fVRPoseRecoveryStableSeconds", value)
+		SetSliderOptionValueST(value, "{2}")
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingFlt("fVRPoseRecoveryStableSeconds", 0.5)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Advanced: require stable tracking after recovery before resuming camera tilt.")
+	EndEvent
+EndState
+
+; Advanced: maximum recovery wait before the recovery attempt is treated as failed.
+State VR_CFG_fVRPoseRecoveryTimeoutSeconds
+	Event OnSliderOpenST()
+		SetSliderDialogStartValue(sslSystemConfig.GetSettingFlt("fVRPoseRecoveryTimeoutSeconds"))
+		SetSliderDialogDefaultValue(3.0)
+		SetSliderDialogRange(2.5, 10.0)
+		SetSliderDialogInterval(0.25)
+	EndEvent
+	Event OnSliderAcceptST(float value)
+		sslSystemConfig.SetSettingFlt("fVRPoseRecoveryTimeoutSeconds", value)
+		SetSliderOptionValueST(value, "{2}")
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingFlt("fVRPoseRecoveryTimeoutSeconds", 3.0)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Advanced: maximum recovery wait before the recovery attempt is treated as failed.")
+	EndEvent
+EndState
+
+; Retains per-frame diagnostic history for troubleshooting; leave off during normal play to reduce overhead.
+State VR_CFG_bVRPoseDiagnosticTrace
+	Event OnSelectST()
+		sslSystemConfig.SetSettingBool("bVRPoseDiagnosticTrace", !sslSystemConfig.GetSettingBool("bVRPoseDiagnosticTrace"))
+		ForcePageReset()
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingBool("bVRPoseDiagnosticTrace", false)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Retains per-frame diagnostic history for troubleshooting; leave off during normal play to reduce overhead.")
+	EndEvent
+EndState
+
+; Keyboard key for temporarily disabling or restoring tilt during a scene. Default: F7. Does not toggle the animation itself.
+State VR_CFG_iVRPoseToggleKey
+	Event OnKeyMapChangeST(int newKeyCode, string conflictControl, string conflictName)
+		; Follow SkyUI's Escape/cancel-button convention for clearing a key map.
+		If (newKeyCode == 1 || newKeyCode == 277)
+			newKeyCode = -1
+		EndIf
+		; Native polling accepts keyboard scan codes; controller gestures are separate.
+		If (newKeyCode > 255)
+			ShowMessage("Choose a keyboard key. Use VRIK gestures for VR controller actions.", false)
+			return
+		EndIf
+		If (conflictControl != "" && !ShowMessage("This key is already assigned to " + conflictControl + ". Use it anyway?"))
+			return
+		EndIf
+		sslSystemConfig.SetSettingInt("iVRPoseToggleKey", newKeyCode)
+		SetKeyMapOptionValueST(newKeyCode)
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingInt("iVRPoseToggleKey", 65)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Keyboard key for temporarily disabling or restoring tilt during a scene. Default: F7. Does not toggle the animation itself.")
+	EndEvent
+EndState
+
+; Hide supported head render groups throughout fixed first person, even when outside the distance threshold.
+State VR_CFG_bVRHeadForceHide
+	Event OnSelectST()
+		sslSystemConfig.SetSettingBool("bVRHeadForceHide", !sslSystemConfig.GetSettingBool("bVRHeadForceHide"))
+		ForcePageReset()
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingBool("bVRHeadForceHide", false)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Hide supported head render groups throughout fixed first person, even when outside the distance threshold.")
+	EndEvent
+EndState
+
+; Hide close head geometry after the final camera correction to prevent seeing the inside of your head or hair. Uses VRIK head-hide distance.
+State VR_CFG_bVRHeadDistanceHide
+	Event OnSelectST()
+		sslSystemConfig.SetSettingBool("bVRHeadDistanceHide", !sslSystemConfig.GetSettingBool("bVRHeadDistanceHide"))
+		ForcePageReset()
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingBool("bVRHeadDistanceHide", true)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Hide close head geometry after the final camera correction to prevent seeing the inside of your head or hair. Uses VRIK head-hide distance.")
+	EndEvent
+EndState
+
+; Adds a margin at the visibility boundary to reduce flickering when the camera is near the head-hide threshold.
+State VR_CFG_fVRHeadDistanceHysteresis
+	Event OnSliderOpenST()
+		SetSliderDialogStartValue(sslSystemConfig.GetSettingFlt("fVRHeadDistanceHysteresis"))
+		SetSliderDialogDefaultValue(1.0)
+		SetSliderDialogRange(0.0, 16.0)
+		SetSliderDialogInterval(0.25)
+	EndEvent
+	Event OnSliderAcceptST(float value)
+		sslSystemConfig.SetSettingFlt("fVRHeadDistanceHysteresis", value)
+		SetSliderOptionValueST(value, "{2}")
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingFlt("fVRHeadDistanceHysteresis", 1.0)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Adds a margin at the visibility boundary to reduce flickering when the camera is near the head-hide threshold.")
+	EndEvent
+EndState
+
+; When eligible during camera tilt, turn around the tracked viewing point instead of orbiting around the body.
+State VR_CFG_bVRPoseCenteredStickTurn
+	Event OnSelectST()
+		sslSystemConfig.SetSettingBool("bVRPoseCenteredStickTurn", !sslSystemConfig.GetSettingBool("bVRPoseCenteredStickTurn"))
+		ForcePageReset()
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingBool("bVRPoseCenteredStickTurn", true)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("When eligible during camera tilt, turn around the tracked viewing point instead of orbiting around the body.")
+	EndEvent
+EndState
+
+; Turning rate used by centered stick turning. Does not control third-person movement speed.
+State VR_CFG_fVRPoseStickDegreesPerSecond
+	Event OnSliderOpenST()
+		SetSliderDialogStartValue(sslSystemConfig.GetSettingFlt("fVRPoseStickDegreesPerSecond"))
+		SetSliderDialogDefaultValue(90.0)
+		SetSliderDialogRange(10.0, 360.0)
+		SetSliderDialogInterval(5.0)
+	EndEvent
+	Event OnSliderAcceptST(float value)
+		sslSystemConfig.SetSettingFlt("fVRPoseStickDegreesPerSecond", value)
+		SetSliderOptionValueST(value, "{2}")
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingFlt("fVRPoseStickDegreesPerSecond", 90.0)
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Turning rate used by centered stick turning. Does not control third-person movement speed.")
+	EndEvent
+EndState
+
+; Comma-separated animation-object EditorIDs that must remain in authored scene space. Empty uses automatic classification. Applies on the next object attachment.
+State VR_CFG_sVRAnimObjectWorldOverrides
+	Event OnInputOpenST()
+		SetInputDialogStartText(sslSystemConfig.GetSettingStr("sVRAnimObjectWorldOverrides"))
+	EndEvent
+	Event OnInputAcceptST(string value)
+		sslSystemConfig.SetSettingStr("sVRAnimObjectWorldOverrides", value)
+		ForcePageReset()
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingStr("sVRAnimObjectWorldOverrides", "")
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Comma-separated animation-object EditorIDs that must remain in authored scene space. Empty uses automatic classification. Applies on the next object attachment.")
+	EndEvent
+EndState
+
+; Comma-separated animation-object EditorIDs that must follow skeleton nodes. Bone wins if an ID is in both lists. Applies on the next object attachment.
+State VR_CFG_sVRAnimObjectBoneOverrides
+	Event OnInputOpenST()
+		SetInputDialogStartText(sslSystemConfig.GetSettingStr("sVRAnimObjectBoneOverrides"))
+	EndEvent
+	Event OnInputAcceptST(string value)
+		sslSystemConfig.SetSettingStr("sVRAnimObjectBoneOverrides", value)
+		ForcePageReset()
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingStr("sVRAnimObjectBoneOverrides", "")
+		ForcePageReset()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Comma-separated animation-object EditorIDs that must follow skeleton nodes. Bone wins if an ID is in both lists. Applies on the next object attachment.")
+	EndEvent
+EndState

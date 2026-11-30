@@ -1,6 +1,13 @@
 #include "Hooks.h"
 
+#include "HandCollision/SceneHands.h"
+#include "ScenePlanck/ScenePlanck.h"
 #include "Thread.h"
+#include "Thread/Collision/CollisionHandler.h"
+#include "Util/VRInputTrace.h"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
 
 namespace Thread::Hooks
 {
@@ -22,8 +29,35 @@ namespace Thread::Hooks
             {
                 static REL::Relocation<float*> deltaTime{ REL::VariantID(523660, 410199, 0x30C3A08) };
                 const auto frameDelta = *deltaTime;
+                SceneHands::Tick();
+                ScenePlanck::Tick();
+                if (REL::Module::IsVR())
+                    VRInputTrace::Frame(false);
+                if (REL::Module::IsVR()) {
+                    static auto nextProbe = std::chrono::steady_clock::now();
+                    static float maxMove = 0.0f, maxLook = 0.0f;
+                    auto* player = RE::PlayerCharacter::GetSingleton();
+                    auto* controls = RE::PlayerControls::GetSingleton();
+                    if (player && controls && Collision::CollisionHandler::HasActor(player->GetFormID())) {
+                        const auto& input = controls->data;
+                        maxMove = std::max({ maxMove, std::abs(input.moveInputVec.x), std::abs(input.moveInputVec.y) });
+                        maxLook = std::max({ maxLook, std::abs(input.lookInputVec.x), std::abs(input.lookInputVec.y) });
+                        if (std::chrono::steady_clock::now() >= nextProbe) {
+                            nextProbe = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+                            logger::info("[SLP_VR_MOVEMENT] mode={} move_axis_peak={} look_axis_peak={} player_xyz={},{},{} player_yaw={}",
+                                Settings::iPOVModeVR, maxMove, maxLook, player->GetPositionX(), player->GetPositionY(), player->GetPositionZ(), player->GetAngleZ());
+                            maxMove = 0.0f;
+                            maxLook = 0.0f;
+                        }
+                    } else {
+                        maxMove = 0.0f;
+                        maxLook = 0.0f;
+                    }
+                }
                 Instance::UpdateAnimations(frameDelta);
                 original();
+                if (REL::Module::IsVR())
+                    VRInputTrace::Frame(true);
                 if (!Util::IsGamePausedOrFrozen()) {
                     Thread::Interaction::NiSurface::Manager::OnFrameUpdate(frameDelta);
                 }
@@ -43,7 +77,7 @@ namespace Thread::Hooks
                 logger::info("Installed player draw weapon hook");
             }
 
-			// This is called when either a mod, or the player tries to unsheathe their weapon
+            // This is called when either a mod, or the player tries to unsheathe their weapon
             static void Thunk(RE::PlayerCharacter* a_player, bool a_draw)
             {
                 if (!a_draw || !blockDraw.load(std::memory_order_relaxed)) {
@@ -58,6 +92,7 @@ namespace Thread::Hooks
 
     void Install()
     {
+        VRInputTrace::Install();
         FrameUpdateHook::Install();
         DrawWeaponHook::Install();
     }
