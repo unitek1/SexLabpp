@@ -11,3 +11,7 @@ for name in names:
  (r/'logs'/(name+'-test.log')).write_text(t.stdout+t.stderr)
  assert t.returncode==0,t.stdout+t.stderr
  print(name+': PASS')
+
+# Generate and exercise the actual collision-lock functions against lightweight engine stubs.
+import sys
+subprocess.run([sys.executable, str(r / "test-collision-lock.py")], check=True)

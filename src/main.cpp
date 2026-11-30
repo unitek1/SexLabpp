@@ -188,7 +188,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
     logger::info("{} loaded", PLUGIN_NAME);
     logger::info("[SLP_VR_SYNC] Fix build 0.2; official P+ 2.19.0 d578f817; graph diagnostics=SE/AE/VR all actors; VR player body graph=0; playback timeout=2s");
     if (REL::Module::IsVR())
-        logger::info("[SLP_VR_CAMERA] Camera build 0.2.0 Official PPlus VR (d578f817); DistanceHeadHide; VR player controller freeze bypass; body graph=0; SyncFix 0.2 retained");
+        logger::info("[SLP_VR_CAMERA] Camera build 0.3.0-test Official PPlus master VR (63d5e30e); DistanceHeadHide; VR player controller freeze bypass; body graph=0; SyncFix 0.2 retained");
 
     const auto msging = SKSE::GetMessagingInterface();
     if (!msging->RegisterListener("SKSE", SKSEMessageHandler)) {
