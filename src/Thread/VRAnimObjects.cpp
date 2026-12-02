@@ -39,6 +39,13 @@ namespace Thread::VRAnimObjects
             return std::isfinite(slot.location.x) && std::isfinite(slot.location.y) &&
                    std::isfinite(slot.location.z) && std::isfinite(slot.rotation);
         }
+        uint64_t BeginRequest(std::optional<Registry::Coordinate> slot)
+        {
+            std::scoped_lock lock(requestMutex);
+            requestedSlot = std::move(slot);
+            updateQueued = false;
+            return ++revision;
+        }
         std::optional<Registry::Coordinate> Snapshot(uint64_t token)
         {
             std::scoped_lock lock(requestMutex);
@@ -102,15 +109,15 @@ namespace Thread::VRAnimObjects
                 RE::NiPointer<RE::NiAVObject> model{netimmerse_cast<RE::NiAVObject*>(clone.get())};
                 if (!model || !model->AsNode())
                     continue;
-                const auto text = [&](const char* key) {
+                const auto text = [&](std::string_view key) {
                     for (uint16_t i = 0; i < model->GetExtraDataSize(); ++i) {
                         const auto* extra = netimmerse_cast<RE::NiStringExtraData*>(model->GetExtraDataAt(i));
-                        if (extra && extra->value && *extra->value && Lower(extra->GetName().c_str()) == Lower(key))
+                        if (extra && extra->value && *extra->value && Lower(extra->GetName().c_str()) == key)
                             return std::string(extra->value);
                     }
                     return std::string{};
                 };
-                const auto prn = text("Prn"), frn = text("Frn");
+                const auto prn = text("prn"), frn = text("frn");
                 const bool scene = prn.empty() && Lower(frn) == "scene root";
                 auto* bone = root->GetObjectByName(prn.empty() ? (frn.empty() ? "NPC Root [Root]" : frn.c_str()) : prn.c_str());
                 if (!bone || !bone->AsNode())
@@ -168,13 +175,7 @@ namespace Thread::VRAnimObjects
     {
         if (!Eligible(actor) || !Valid(slot))
             return;
-        uint64_t token;
-        {
-            std::scoped_lock lock(requestMutex);
-            token = ++revision;
-            requestedSlot = slot;
-            updateQueued = false;
-        }
+        const auto token = BeginRequest(slot);
         SKSE::GetTaskInterface()->AddTask([handle = actor->GetHandle(), event = Lower(std::move(event)), token]() {
             const auto slot = Snapshot(token);
             const auto actor = handle.get();
@@ -210,11 +211,12 @@ namespace Thread::VRAnimObjects
             const auto actor = handle.get();
             if (!slot || !actor)
                 return;
-            if (!actor->Get3D(false)) {
+            auto* root = actor->Get3D(false);
+            if (!root) {
                 RemoveModels();
                 return;
             }
-            if (actor->Get3D(false) != ownerRoot.get()) {
+            if (root != ownerRoot.get()) {
                 const auto event = currentEvent;
                 if (!event.empty()) Attach(actor.get(), event, *slot);
                 return;
@@ -238,13 +240,7 @@ namespace Thread::VRAnimObjects
     {
         if (!Eligible(actor))
             return;
-        uint64_t token;
-        {
-            std::scoped_lock lock(requestMutex);
-            token = ++revision;
-            requestedSlot.reset();
-            updateQueued = false;
-        }
+        const auto token = BeginRequest(std::nullopt);
         SKSE::GetTaskInterface()->AddTask([token]() {
             {
                 std::scoped_lock lock(requestMutex);
@@ -259,12 +255,7 @@ namespace Thread::VRAnimObjects
     {
         if (!REL::Module::IsVR())
             return;
-        {
-            std::scoped_lock lock(requestMutex);
-            ++revision;
-            requestedSlot.reset();
-            updateQueued = false;
-        }
+        BeginRequest(std::nullopt);
         RemoveModels();
         currentEvent.clear();
     }
