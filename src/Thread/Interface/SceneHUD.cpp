@@ -120,7 +120,7 @@ namespace Thread::Interface
         GetSingleton().Render();
     }
 
-    void SceneHUD::Render()
+    void SceneHUD::Render(bool a_passive)
     {
         if (!_elements || !ShouldRender())
             return;
@@ -128,10 +128,21 @@ namespace Thread::Interface
         if (!instance)
             return;
 
-        if (!REL::Module::IsVR())
-            RenderOverlays();
+        if (!REL::Module::IsVR() || a_passive) {
+            if (instance->GetThreadProperty<bool>("ElementUI_AnimSpeed"))
+                _elements->animSpeedOverlay.Render(*this);
 
-        if (!_focused)
+            if (instance->GetThreadProperty<bool>("ElementUI_EnjBars") &&
+                instance->GetThreadProperty<bool>("VarUI_SeparateOrgasm") &&
+                instance->GetThreadProperty<bool>("VarUI_HasPlayer")) {
+                _elements->enjoymentBarsOverlay.Render(*this);
+            }
+
+            if (instance->GetThreadProperty<bool>("ElementUI_DebugNodeDraw"))
+                _elements->debugNodeDraw.Render(*this);
+        }
+
+        if (a_passive || !_focused)
             return;
 
         ImGuiMCP::PushStyleVar(ImGuiMCP::ImGuiStyleVar_WindowRounding, _scale.Px(UI::Theme::Geometry.roundingPanel));
@@ -166,32 +177,7 @@ namespace Thread::Interface
     void __stdcall SceneHUD::PassiveHUDCallback()
     {
         auto& hud = GetSingleton();
-        UI::VRPassiveHUD::Render(DrawPassiveHUD, hud.ShouldRender() && hud._elements != nullptr);
-    }
-
-    void SceneHUD::DrawPassiveHUD()
-    {
-        GetSingleton().RenderOverlays();
-    }
-
-    void SceneHUD::RenderOverlays()
-    {
-        if (!_elements || !ShouldRender())
-            return;
-        auto* instance = GetThreadInstance();
-        if (!instance)
-            return;
-        if (instance->GetThreadProperty<bool>("ElementUI_AnimSpeed"))
-            _elements->animSpeedOverlay.Render(*this);
-
-        if (instance->GetThreadProperty<bool>("ElementUI_EnjBars") &&
-            instance->GetThreadProperty<bool>("VarUI_SeparateOrgasm") &&
-            instance->GetThreadProperty<bool>("VarUI_HasPlayer")) {
-            _elements->enjoymentBarsOverlay.Render(*this);
-        }
-
-        if (instance->GetThreadProperty<bool>("ElementUI_DebugNodeDraw"))
-            _elements->debugNodeDraw.Render(*this);
+        UI::VRPassiveHUD::Render(+[] { GetSingleton().Render(true); }, hud.ShouldRender() && hud._elements != nullptr);
     }
 
     void SceneHUD::SetFocus(bool a_focused)

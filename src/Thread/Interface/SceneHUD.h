@@ -68,11 +68,9 @@ namespace Thread::Interface
 
         static void __stdcall RenderCallback();
         static void __stdcall PassiveHUDCallback();
-        static void DrawPassiveHUD();
-        void RenderOverlays();
 
         std::unique_ptr<SKSEMenuFramework::Model::HudElement> _passiveHUD;
-        void Render();
+        void Render(bool a_passive = false);
 
         RE::TESQuest* _linkedThread{};
         Script::ObjectPtr _threadScript{};
