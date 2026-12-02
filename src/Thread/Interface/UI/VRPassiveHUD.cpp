@@ -1,6 +1,7 @@
 #include "VRPassiveHUD.h"
 
 #include <cstddef>
+#include <climits>
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
@@ -42,12 +43,12 @@ namespace Thread::Interface::UI::VRPassiveHUD
         ComPtr<ID3D11VertexShader> vertexShader;
         ComPtr<ID3D11PixelShader> pixelShader;
         ComPtr<ID3D11InputLayout> layout;
-        ComPtr<ID3D11Buffer> vertices, indices, projection;
+        ComPtr<ID3D11Buffer> geometry, projection;
         ComPtr<ID3D11BlendState> blend;
         ComPtr<ID3D11RasterizerState> rasterizer;
         ComPtr<ID3D11DepthStencilState> depth;
         ComPtr<ID3D11SamplerState> sampler;
-        int vertexCapacity{}, indexCapacity{};
+        int geometryCapacity{};
 
         bool Initialize(ID3D11RenderTargetView* target)
         {
@@ -90,28 +91,20 @@ namespace Thread::Interface::UI::VRPassiveHUD
             };
             if (FAILED(device->CreateInputLayout(elements, 3, vs->GetBufferPointer(), vs->GetBufferSize(), &layout)))
                 return false;
-            D3D11_BUFFER_DESC buffer{};
-            buffer.ByteWidth = 64;
-            buffer.Usage = D3D11_USAGE_DYNAMIC;
-            buffer.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-            buffer.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            const CD3D11_BUFFER_DESC buffer{64, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC, D3D11_CPU_ACCESS_WRITE};
             if (FAILED(device->CreateBuffer(&buffer, nullptr, &projection)))
                 return false;
-            D3D11_BLEND_DESC blending{};
+            CD3D11_BLEND_DESC blending{D3D11_DEFAULT};
             auto& rt = blending.RenderTarget[0];
             rt.BlendEnable = true;
             rt.SrcBlend = D3D11_BLEND_SRC_ALPHA;
             rt.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
             rt.BlendOp = D3D11_BLEND_OP_ADD;
-            rt.SrcBlendAlpha = D3D11_BLEND_ONE;
             rt.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
             rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
-            rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-            D3D11_RASTERIZER_DESC raster{};
-            raster.FillMode = D3D11_FILL_SOLID;
+            CD3D11_RASTERIZER_DESC raster{D3D11_DEFAULT};
             raster.CullMode = D3D11_CULL_NONE;
             raster.ScissorEnable = true;
-            raster.DepthClipEnable = true;
             D3D11_DEPTH_STENCIL_DESC z{};
             z.DepthEnable = false;
             z.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
@@ -129,19 +122,16 @@ namespace Thread::Interface::UI::VRPassiveHUD
             return true;
         }
 
-        bool GrowBuffer(ComPtr<ID3D11Buffer>& buffer, int required, int& capacity, UINT stride, UINT bind)
+        bool GrowBuffer(int required)
         {
-            if (buffer && capacity >= required)
+            if (geometry && geometryCapacity >= required)
                 return true;
-            D3D11_BUFFER_DESC desc{};
-            const int next = required + 4096;
-            desc.ByteWidth = static_cast<UINT>(next) * stride;
-            desc.Usage = D3D11_USAGE_DYNAMIC;
-            desc.BindFlags = bind;
-            desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-            if (FAILED(device->CreateBuffer(&desc, nullptr, buffer.ReleaseAndGetAddressOf())))
+            const int next = required + 65536;
+            const CD3D11_BUFFER_DESC desc{static_cast<UINT>(next), D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER,
+                D3D11_USAGE_DYNAMIC, D3D11_CPU_ACCESS_WRITE};
+            if (FAILED(device->CreateBuffer(&desc, nullptr, geometry.ReleaseAndGetAddressOf())))
                 return false;
-            capacity = next;
+            geometryCapacity = next;
             return true;
         }
 
@@ -149,18 +139,17 @@ namespace Thread::Interface::UI::VRPassiveHUD
         {
             if (!data || data->TotalVtxCount == 0)
                 return true;
-            if (!GrowBuffer(vertices, data->TotalVtxCount, vertexCapacity, sizeof(ImGuiMCP::ImDrawVert), D3D11_BIND_VERTEX_BUFFER) ||
-                !GrowBuffer(indices, data->TotalIdxCount, indexCapacity, sizeof(ImGuiMCP::ImDrawIdx), D3D11_BIND_INDEX_BUFFER))
+            if (data->TotalVtxCount < 0 || data->TotalIdxCount < 0)
                 return false;
-            D3D11_MAPPED_SUBRESOURCE vm{}, im{}, pm{};
-            if (FAILED(immediate->Map(vertices.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &vm)))
+            const auto vertexBytes = data->TotalVtxCount * sizeof(ImGuiMCP::ImDrawVert);
+            const auto requiredBytes = vertexBytes + data->TotalIdxCount * sizeof(ImGuiMCP::ImDrawIdx);
+            if (requiredBytes > INT_MAX - 65536 || !GrowBuffer(static_cast<int>(requiredBytes)))
                 return false;
-            if (FAILED(immediate->Map(indices.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &im))) {
-                immediate->Unmap(vertices.Get(), 0);
+            D3D11_MAPPED_SUBRESOURCE vm{}, pm{};
+            if (FAILED(immediate->Map(geometry.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &vm)))
                 return false;
-            }
             auto* v = static_cast<ImGuiMCP::ImDrawVert*>(vm.pData);
-            auto* i = static_cast<ImGuiMCP::ImDrawIdx*>(im.pData);
+            auto* i = reinterpret_cast<ImGuiMCP::ImDrawIdx*>(static_cast<char*>(vm.pData) + vertexBytes);
             for (int n = 0; n < data->CmdListsCount; ++n) {
                 const auto* list = data->CmdLists.Data[n];
                 std::memcpy(v, list->VtxBuffer.Data, static_cast<size_t>(list->VtxBuffer.Size) * sizeof(*v));
@@ -168,8 +157,7 @@ namespace Thread::Interface::UI::VRPassiveHUD
                 v += list->VtxBuffer.Size;
                 i += list->IdxBuffer.Size;
             }
-            immediate->Unmap(vertices.Get(), 0);
-            immediate->Unmap(indices.Get(), 0);
+            immediate->Unmap(geometry.Get(), 0);
             if (FAILED(immediate->Map(projection.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &pm)))
                 return false;
             const float l = data->DisplayPos.x, t = data->DisplayPos.y;
@@ -190,9 +178,9 @@ namespace Thread::Interface::UI::VRPassiveHUD
                 immediate->OMSetDepthStencilState(depth.Get(), 0);
                 immediate->IASetInputLayout(layout.Get());
                 const UINT stride = sizeof(ImGuiMCP::ImDrawVert), offset = 0;
-                ID3D11Buffer* vb = vertices.Get();
+                ID3D11Buffer* vb = geometry.Get();
                 immediate->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
-                immediate->IASetIndexBuffer(indices.Get(), sizeof(ImGuiMCP::ImDrawIdx) == 2 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT, 0);
+                immediate->IASetIndexBuffer(geometry.Get(), sizeof(ImGuiMCP::ImDrawIdx) == 2 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT, static_cast<UINT>(vertexBytes));
                 immediate->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                 immediate->VSSetShader(vertexShader.Get(), nullptr, 0);
                 ID3D11Buffer* cb = projection.Get();
@@ -204,6 +192,7 @@ namespace Thread::Interface::UI::VRPassiveHUD
             setup();
             int vertexOffset = 0;
             UINT indexOffset = 0;
+            const float sx = static_cast<float>(panel.width) / w, sy = static_cast<float>(panel.height) / h;
             for (int n = 0; n < data->CmdListsCount; ++n) {
                 const auto* list = data->CmdLists.Data[n];
                 for (int c = 0; c < list->CmdBuffer.Size; ++c) {
@@ -215,7 +204,6 @@ namespace Thread::Interface::UI::VRPassiveHUD
                             cmd.UserCallback(list, &cmd);
                         continue;
                     }
-                    const float sx = static_cast<float>(panel.width) / w, sy = static_cast<float>(panel.height) / h;
                     const D3D11_RECT clip{
                         static_cast<LONG>(std::max(0.f, (cmd.ClipRect.x - l) * sx)),
                         static_cast<LONG>(std::max(0.f, (cmd.ClipRect.y - t) * sy)),
