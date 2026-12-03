@@ -448,3 +448,5 @@ endFunction
 function EnableFreeCamera(bool Enabling = true, float sucsm = 5.0) global
 	return ToggleFreeCamera(Enabling as int)
 endFunction
+
+String Function ResolveVRGesture(String original, float presses) global native

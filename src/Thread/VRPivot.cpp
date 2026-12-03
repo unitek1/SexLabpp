@@ -14,6 +14,7 @@ namespace Thread::VRPivot
         RE::NiPointer<RE::NiNode> room;
         RE::NiPoint3 before{}, written{};
         bool pending{};
+        bool suspended{};
         bool Finite(const RE::NiPoint3& p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); }
         std::optional<RE::NiPoint3> OrbitShift(const RE::NiPoint3& offset, float yaw)
         {
@@ -42,7 +43,7 @@ namespace Thread::VRPivot
         bool Eligible(RE::PlayerCharacter* player)
         {
             auto* ui = RE::UI::GetSingleton();
-            return player && Settings::bHasVRIK && Settings::iPOVModeVR == 0 &&
+            return !suspended && player && Settings::bHasVRIK && Settings::iPOVModeVR == 0 &&
                 Collision::CollisionHandler::HasActor(player->GetFormID()) && ui && !ui->GameIsPaused() &&
                 !Interface::SceneHUD::GetSingleton().IsFocused() && GetTickCount64() < lookUntil.load();
         }
@@ -114,8 +115,14 @@ namespace Thread::VRPivot
         installed = true;
         logger::info("[SLP_VR_PIVOT] experimental pivot compensation installed; no player-reference relocation");
     }
+    void Suspend(bool value)
+    {
+        suspended = value;
+        if (value) Undo(RE::PlayerCharacter::GetSingleton());
+    }
     void Reset()
     {
+        suspended = false;
         lookUntil = 0;
         pending = false;
         room.reset();
