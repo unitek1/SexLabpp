@@ -2,6 +2,7 @@
 
 namespace Papyrus::SexLabUtil
 {
+    void NotifyVRIKConfigUpdate(RE::StaticFunctionTag*, bool a_begin);
     bool HasKeywordSub(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, RE::TESForm* a_form, std::string_view a_substring);
     RE::BSFixedString RemoveSubString(RE::StaticFunctionTag*, std::string a_str, std::string a_substring);
     void PrintConsole(RE::StaticFunctionTag*, std::string a_str);
@@ -28,6 +29,7 @@ namespace Papyrus::SexLabUtil
 
     inline bool Register(VM* a_vm)
     {
+        REGISTERFUNC(NotifyVRIKConfigUpdate, "SexLabUtil", true);
         REGISTERFUNC(HasKeywordSub, "SexLabUtil", true);
         REGISTERFUNC(RemoveSubString, "SexLabUtil", true);
         REGISTERFUNC(PrintConsole, "SexLabUtil", true);

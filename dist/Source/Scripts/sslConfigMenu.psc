@@ -179,7 +179,7 @@ Function VRAddonPage()
 	EndIf
 	AddMenuOptionST("VRHandsButton", "Collision button", buttons[button])
 	AddTextOption("Applies to player scenes only", "", OPTION_FLAG_DISABLED)
-	AddTextOption("Held hand keeps collision", "", OPTION_FLAG_DISABLED)
+	AddTextOption("Pressed / holding hand tracks", "", OPTION_FLAG_DISABLED)
 EndFunction
 
 String[] Function VRHandsButtons()
@@ -204,7 +204,7 @@ State VRHandsButton
 		SetMenuOptionValueST("Grip")
 	EndEvent
 	Event OnHighlightST()
-		SetInfoText("Select the physical controller button used to enable each hand. Only during player scenes. Objects already held keep that hand collidable.")
+		SetInfoText("Select the physical controller button used to enable each hand. Only during player scenes. Pressed or holding hands keep collision and follow the controllers.")
 	EndEvent
 EndState
 
@@ -1476,7 +1476,7 @@ EndEvent
 Event OnHighlightST()
 	string[] s = PapyrusUtil.StringSplit(GetState(), "_")
 	If (s[0] == "bVRHandsGrabCollision")
-		SetInfoText("During player scenes, hands pass through bodies unless their collision button is held. Each hand is independent. Grabbing remains enabled; held objects keep that hand collidable. Requires HIGGS 1.10.10 or newer.")
+		SetInfoText("During player scenes, hands pass through bodies unless their collision button is held. Each hand is independent. Pressed or holding hands follow the controllers. Releasing returns to the current scene hand settings. Requires HIGGS 1.10.10 or newer.")
 	ElseIf (s[0] == "Voice")
 		int idx = s[1] as int
 		String[] tags = sslBaseVoice.GetVoiceTags(_voices[idx])

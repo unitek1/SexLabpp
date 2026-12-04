@@ -1,6 +1,8 @@
 #include "VRHands.h"
 #include "VRHands/HiggsAPI.h"
 #include "VRHands/Policy.h"
+#include "VRHands/VrikAPI.h"
+#include "VRHands/FrameSetting.h"
 #include "RE/B/BSOpenVR.h"
 #include <Windows.h>
 #include <array>
@@ -12,8 +14,28 @@ namespace Thread::VRHands
     namespace
     {
         HiggsApi* api{};
-        std::atomic_bool loaded{};
+        VrikApi* vrik{};
         std::atomic_uint desired{};
+        std::array<FrameSetting, 3> tracking{{{"enableRightArm"}, {"enableLeftArm"}, {"enableInteractiveHands", 0}}};
+        unsigned tracked{}, configuring{};
+        std::mutex trackingMutex;
+        void RestoreSettings()
+        {
+            if (vrik) for (auto& setting : tracking) setting.Restore(*vrik);
+        }
+        void RestoreTracking()
+        {
+            std::scoped_lock lock(trackingMutex);
+            RestoreSettings();
+        }
+        void Publish(unsigned suppress, unsigned follow)
+        {
+            const auto previous = desired.exchange(suppress);
+            if (previous != suppress || tracked != follow)
+                logger::info("[SLP_VR_HANDS] suppressed_mask={} tracked_mask={} (right=1 left=2)", suppress, follow);
+            tracked = follow;
+        }
+        std::atomic_bool loaded{};
         using Refresh = void (*)(RE::bhkWorldObject*);
         Refresh refresh{};
         struct Hand
@@ -63,21 +85,23 @@ namespace Thread::VRHands
         }
         void Sample()
         {
+            std::scoped_lock frame(trackingMutex);
+            RestoreSettings();
             int button = -1;
             if (loaded.load()) {
                 std::scoped_lock lock(Settings::vrHandsMutex);
                 if (Settings::bVRHandsGrabCollision) button = Settings::iVRHandsCollisionButton;
             }
-            if (button < 0 || button > 2) { desired = 0; return; }
+            if (button < 0 || button > 2) { Publish(0, 0); return; }
             auto* player = RE::PlayerCharacter::GetSingleton();
             auto* ui = RE::UI::GetSingleton();
             const auto rank = player && GameForms::AnimatingFaction ?
                 player->GetFactionRank(const_cast<RE::TESFaction*>(GameForms::AnimatingFaction), true) : -1;
             const bool scene = player && !player->IsDead() && ui &&
                 !ui->IsMenuOpen(RE::MainMenu::MENU_NAME) && (rank == 1 || rank == 2);
-            if (!scene) { desired = 0; return; }
+            if (!scene) { Publish(0, 0); return; }
             auto* system = RE::BSOpenVR::GetIVRSystem();
-            unsigned mask = 0;
+            unsigned mask = 0, follow = 0;
             for (unsigned i = 0; i < hands.size(); ++i) {
                 const auto role = i ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand;
                 const auto device = system ? system->GetTrackedDeviceIndexForControllerRole(role) : vr::k_unTrackedDeviceIndexInvalid;
@@ -86,10 +110,13 @@ namespace Thread::VRHands
                     system->GetControllerState(device, &state, sizeof(state));
                 const bool grip = (state.ulButtonPressed & vr::ButtonMaskFromId(vr::k_EButton_Grip)) != 0;
                 const bool trigger = (state.ulButtonPressed & vr::ButtonMaskFromId(vr::k_EButton_SteamVR_Trigger)) != 0;
-                if (valid && !Policy::Button(button, grip, trigger) && !api->IsHoldingObject(i != 0))
-                    mask |= 1u << i;
+                if (!valid) continue;
+                if (Policy::Button(button, grip, trigger) || api->IsHoldingObject(i != 0)) {
+                    if (vrik && !configuring) { tracking[i].Apply(*vrik); follow |= 1u << i; }
+                } else mask |= 1u << i;
             }
-            desired = mask;
+            if (follow) tracking[2].Apply(*vrik);
+            Publish(mask, follow);
         }
     }
     void Initialize()
@@ -109,13 +136,29 @@ namespace Thread::VRHands
             (info.Protect & PAGE_GUARD) || !(info.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return;
         refresh = reinterpret_cast<Refresh>(address);
         api = candidate;
+        message = {};
+        if (messaging->Dispatch(0xF2AFAEE6, &message, sizeof(message), "VRIK") && message.get)
+            vrik = static_cast<VrikApi*>(message.get(1));
+        if (vrik && vrik->getBuildNumber() < 80123) vrik = nullptr;
+        if (!vrik) logger::warn("[SLP_VR_HANDS] VRIK interface unavailable; collision control only");
         api->AddPreVrikPreHiggsCallback(Sample);
+        api->AddPostVrikPostHiggsCallback(RestoreTracking);
         api->AddPrePhysicsStepCallback(Physics);
         logger::info("[SLP_VR_HANDS] Per-hand grab collision available; HIGGS build={}", api->GetBuildNumber());
     }
+    void ConfigUpdate(bool begin)
+    {
+        if (!REL::Module::IsVR()) return;
+        std::scoped_lock lock(trackingMutex);
+        if (begin) { RestoreSettings(); ++configuring; }
+        else if (configuring) --configuring;
+    }
     void SetLoaded(bool ready)
     {
-        desired = 0;
+        std::scoped_lock lock(trackingMutex);
+        RestoreSettings();
+        configuring = 0;
+        Publish(0, 0);
         loaded = ready;
     }
 }

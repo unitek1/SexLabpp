@@ -1473,6 +1473,7 @@ Function ApplyConfigsVRIK(bool abEnabled)
   If (!HasVRIK)
     return
   EndIf
+  SexLabUtil.NotifyVRIKConfigUpdate(true)
   UnregisterForUpdate()
   _fVRFastAlignUntil = 0.0
   If (!abEnabled)
@@ -1483,6 +1484,7 @@ Function ApplyConfigsVRIK(bool abEnabled)
     _bRepositionVRIK = false
     Utility.SetIniBool("bComfortSneak:VR", false)
     VRIK.VrikRestoreSettings()
+    SexLabUtil.NotifyVRIKConfigUpdate(false)
     _AudioCategoryFST.Unmute()
     _AudioCategoryNPCFST.Unmute()
     return
@@ -1534,6 +1536,7 @@ Function ApplyConfigsVRIK(bool abEnabled)
   SexLabUtil.SetActorMovement(Game.GetPlayer(), 2)
   _AudioCategoryFST.Mute()
   _AudioCategoryNPCFST.Mute()
+  SexLabUtil.NotifyVRIKConfigUpdate(false)
 EndFunction
 
 Function FastAlignVRIK()

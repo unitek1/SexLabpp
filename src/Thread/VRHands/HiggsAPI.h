@@ -42,5 +42,8 @@ public:
     virtual bool IsHoldingObject(bool)=0;
     virtual void GetFingerValues(bool,float[5])=0;
     virtual void AddPreVrikPreHiggsCallback(NoArgCallback)=0;
+    virtual void AddPreVrikPostHiggsCallback(NoArgCallback)=0;
+    virtual void AddPostVrikPreHiggsCallback(NoArgCallback)=0;
+    virtual void AddPostVrikPostHiggsCallback(NoArgCallback)=0;
 };
 }

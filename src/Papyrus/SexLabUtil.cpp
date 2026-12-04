@@ -1,7 +1,13 @@
 #include "Papyrus/SexLabUtil.h"
+#include "Thread/VRHands.h"
 
 namespace Papyrus::SexLabUtil
 {
+    void NotifyVRIKConfigUpdate(RE::StaticFunctionTag*, bool a_begin)
+    {
+        Thread::VRHands::ConfigUpdate(a_begin);
+    }
+
     bool HasKeywordSub(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, RE::TESForm* a_form, std::string_view a_substring)
     {
         if (!a_form) {
