@@ -33,9 +33,11 @@ String function GetStringVer()
 EndFunction
 
 Event OnVersionUpdate(int version)
+	EnsureVRAddonPage()
 EndEvent
 
 Event OnGameReload()
+	EnsureVRAddonPage()
 	RegisterForModEvent("SKICP_pageSelected", "OnPageSelected")
 	parent.OnGameReload()
 EndEvent
@@ -53,6 +55,7 @@ Event OnConfigInit()
 	Pages[8] = "$SSL_EnjoymentSettings"
 	Pages[9] = "$SSL_PlayerHotkeys"
 	Pages[10] = "$SSL_RebuildClean"
+	EnsureVRAddonPage()
 
 	; Animation Settings
 	_PlFurnOpt = new String[5]
@@ -159,6 +162,56 @@ endEvent
 ; --- Config Pages						                        --- ;
 ; ------------------------------------------------------- ;
 
+Function EnsureVRAddonPage()
+	If (sslSystemConfig.CheckForSkyrimVR() && Pages.Length > 0 && Pages.Find("VR Addon") < 0)
+		Pages = PapyrusUtil.PushString(Pages, "VR Addon")
+	EndIf
+EndFunction
+
+Function VRAddonPage()
+	SetCursorFillMode(TOP_TO_BOTTOM)
+	AddHeaderOption("HIGGS hand collision")
+	AddStateOptionBool("bVRHandsGrabCollision", "Collision only while grabbing")
+	string[] buttons = VRHandsButtons()
+	int button = sslSystemConfig.GetSettingInt("iVRHandsCollisionButton")
+	If (button < 0 || button > 2)
+		button = 0
+	EndIf
+	AddMenuOptionST("VRHandsButton", "Collision button", buttons[button])
+	AddTextOption("Applies to player scenes only", "", OPTION_FLAG_DISABLED)
+	AddTextOption("Held hand keeps collision", "", OPTION_FLAG_DISABLED)
+EndFunction
+
+String[] Function VRHandsButtons()
+	string[] buttons = new string[3]
+	buttons[0] = "Grip"
+	buttons[1] = "Trigger"
+	buttons[2] = "Grip or trigger"
+	return buttons
+EndFunction
+
+State VRHandsButton
+	Event OnMenuOpenST()
+		SetMenuDialogOptions(VRHandsButtons())
+		SetMenuDialogStartIndex(sslSystemConfig.GetSettingInt("iVRHandsCollisionButton"))
+		SetMenuDialogDefaultIndex(0)
+	EndEvent
+	Event OnMenuAcceptST(int index)
+		If (index >= 0 && index <= 2)
+			sslSystemConfig.SetSettingInt("iVRHandsCollisionButton", index)
+			string[] buttons = VRHandsButtons()
+			SetMenuOptionValueST(buttons[index])
+		EndIf
+	EndEvent
+	Event OnDefaultST()
+		sslSystemConfig.SetSettingInt("iVRHandsCollisionButton", 0)
+		SetMenuOptionValueST("Grip")
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText("Select the physical controller button used to enable each hand. Only during player scenes. Objects already held keep that hand collidable.")
+	EndEvent
+EndState
+
 Event OnPageReset(string page)
 	If (!SystemAlias.IsInstalled)
 		InstallMenu()
@@ -186,6 +239,8 @@ Event OnPageReset(string page)
 			EnjoymentSettings()
 		ElseIf (page == "$SSL_PlayerHotkeys")
 			PlayerHotkeys()
+		ElseIf (page == "VR Addon")
+			VRAddonPage()
 		ElseIf (page == "$SSL_RebuildClean")
 			RebuildClean()
 		EndIf
@@ -1424,7 +1479,9 @@ EndEvent
 
 Event OnHighlightST()
 	string[] s = PapyrusUtil.StringSplit(GetState(), "_")
-	If (s[0] == "Voice")
+	If (s[0] == "bVRHandsGrabCollision")
+		SetInfoText("During player scenes, hands pass through bodies unless their collision button is held. Each hand is independent. Grabbing remains enabled; held objects keep that hand collidable. Requires HIGGS 1.10.10 or newer.")
+	ElseIf (s[0] == "Voice")
 		int idx = s[1] as int
 		String[] tags = sslBaseVoice.GetVoiceTags(_voices[idx])
 		SetInfoText("Tags: " + PapyrusUtil.StringJoin(tags, ", "))

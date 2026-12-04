@@ -6,6 +6,7 @@
 #include "Thread/Hooks.h"
 #include "Thread/VRAnimObjects.h"
 #include "Thread/VRPivot.h"
+#include "Thread/VRHands.h"
 #include "Thread/Interface/FurnSelectMenu.h"
 #include "Thread/Interface/SceneHUD.h"
 #include "Thread/Interface/StageSelectMenu.h"
@@ -86,6 +87,7 @@ static void SKSEMessageHandler(SKSE::MessagingInterface::Message* message)
         Settings::Initialize();
         Thread::VRAnimObjects::Initialize();
         Thread::VRPivot::Initialize();
+        Thread::VRHands::Initialize();
         if (!GameForms::LoadData()) {
             logger::critical("Unable to load esp objects");
             const auto err =
@@ -110,11 +112,17 @@ static void SKSEMessageHandler(SKSE::MessagingInterface::Message* message)
         }).detach();
         break;
     case SKSE::MessagingInterface::kPreLoadGame:
+        Thread::VRHands::SetLoaded(false);
+        Thread::VRAnimObjects::Reset();
+        Thread::VRPivot::Reset();
+        break;
     case SKSE::MessagingInterface::kNewGame:
+        Thread::VRHands::SetLoaded(true);
         Thread::VRAnimObjects::Reset();
         Thread::VRPivot::Reset();
         break;
     case SKSE::MessagingInterface::kPostLoadGame:
+        Thread::VRHands::SetLoaded(message->data != nullptr);
         // EventHandler::GetSingleton()->Register();
         break;
     }

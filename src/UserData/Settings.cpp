@@ -19,6 +19,7 @@ struct is_vector<std::vector<T, Alloc>> : std::true_type
 
 void Settings::InitializeYAML()
 {
+    std::scoped_lock lock(vrHandsMutex);
     if (!fs::exists(YAMLPATH)) {
         logger::error("No Settings file (yaml) in {}", YAMLPATH);
         return;
@@ -117,9 +118,12 @@ void Settings::InitializeData()
 void Settings::Save()
 {
     YAML::Node settings{};
+    {
+        std::scoped_lock lock(vrHandsMutex);
 #define MCM_SETTING(STR, DEFAULT) settings[#STR] = STR;
 #include "mcm.def"
 #undef MCM_SETTING
+    }
 
     std::ofstream fout{ YAMLPATH };
     fout << settings;

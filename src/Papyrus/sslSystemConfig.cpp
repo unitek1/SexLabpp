@@ -24,6 +24,7 @@ namespace Papyrus::SystemConfig
 
     int GetSettingInt(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, std::string a_setting)
     {
+        std::scoped_lock lock(Settings::vrHandsMutex);
         auto ret = GetSetting<int*>(a_vm, a_stackID, a_setting);
         return ret ? *ret : 0;
     }
@@ -36,6 +37,7 @@ namespace Papyrus::SystemConfig
 
     bool GetSettingBool(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, std::string a_setting)
     {
+        std::scoped_lock lock(Settings::vrHandsMutex);
         auto ret = GetSetting<bool*>(a_vm, a_stackID, a_setting);
         return ret ? *ret : 0;
     }
@@ -74,6 +76,7 @@ namespace Papyrus::SystemConfig
 
     void SetSettingInt(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, std::string a_setting, int a_value)
     {
+        std::scoped_lock lock(Settings::vrHandsMutex);
         auto s = GetSetting<int*>(a_vm, a_stackID, a_setting);
         if (!s)
             return;
@@ -92,6 +95,7 @@ namespace Papyrus::SystemConfig
 
     void SetSettingBool(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, std::string a_setting, bool a_value)
     {
+        std::scoped_lock lock(Settings::vrHandsMutex);
         auto s = GetSetting<bool*>(a_vm, a_stackID, a_setting);
         if (!s)
             return;

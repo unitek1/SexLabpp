@@ -1,4 +1,5 @@
 #pragma once
+#include <mutex>
 
 struct StringCmp
 {
@@ -7,6 +8,7 @@ struct StringCmp
 
 struct Settings
 {
+    static inline std::recursive_mutex vrHandsMutex;
     static void Initialize();
     static void Save();
 

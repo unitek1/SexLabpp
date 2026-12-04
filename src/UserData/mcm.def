@@ -95,6 +95,9 @@ MCM_SETTING(fLockHmdDistance, 2.0f)
 MCM_SETTING(fLockHmdTolerance, 20.0f)
 MCM_SETTING(fLockHmdSpeed, 20.0f)
 
+MCM_SETTING(bVRHandsGrabCollision, false)
+MCM_SETTING(iVRHandsCollisionButton, 0)
+
 // Enjoyment Related
 
 MCM_SETTING(bInternalEnjoymentEnabled, true)
