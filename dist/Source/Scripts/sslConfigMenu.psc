@@ -183,11 +183,7 @@ Function VRAddonPage()
 EndFunction
 
 String[] Function VRHandsButtons()
-	string[] buttons = new string[3]
-	buttons[0] = "Grip"
-	buttons[1] = "Trigger"
-	buttons[2] = "Grip or trigger"
-	return buttons
+	return PapyrusUtil.StringSplit("Grip|Trigger|Grip or trigger", "|")
 EndFunction
 
 State VRHandsButton

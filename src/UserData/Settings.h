@@ -8,7 +8,7 @@ struct StringCmp
 
 struct Settings
 {
-    static inline std::recursive_mutex vrHandsMutex;
+    static inline std::mutex vrHandsMutex;
     static void Initialize();
     static void Save();
 

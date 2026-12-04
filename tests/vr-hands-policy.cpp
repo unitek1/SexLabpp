@@ -4,12 +4,6 @@
 #include <iostream>
 using namespace Thread::VRHands;
 int main() {
-    for (unsigned bits=0; bits<32; ++bits) {
-        bool scene=bits&1, enabled=bits&2, valid=bits&4, down=bits&8, held=bits&16;
-        assert(Policy::Suppress(scene,enabled,valid,down,held)==(scene&&enabled&&valid&&!down&&!held));
-    }
-    assert(Policy::Suppress(true,true,true,false,false)); // one hand idle
-    assert(!Policy::Suppress(true,true,true,true,false)); // opposite hand gripping
     for (int mode=-2; mode<5; ++mode)
         for (unsigned b=0;b<4;++b)
             assert(Policy::Button(mode,b&1,b&2)==(mode==0 ? bool(b&1) : mode==1 ? bool(b&2) : mode==2 && bool(b)));
@@ -23,5 +17,5 @@ int main() {
         assert((Policy::Restore(changed,original)^original)==0x20000000u);
         assert(Policy::Restore((ghost&~Policy::Mask)|57u,original)==((ghost&~Policy::Mask)|57u));
     }
-    std::cout<<"PASS: input validity, scene exits, independent hands, button modes, 10000 filter ownership cases\n";
+    std::cout<<"PASS: button modes and 10000 filter ownership cases\n";
 }

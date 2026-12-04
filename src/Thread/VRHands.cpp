@@ -45,20 +45,17 @@ namespace Thread::VRHands
             const unsigned mask = loaded.load() ? desired.load() : 0;
             for (unsigned i = 0; i < hands.size(); ++i) {
                 auto& hand = hands[i];
+                if (!(mask & (1u << i))) { Release(hand); continue; }
                 auto* current = api->GetHandRigidBody(i != 0);
-                if (!(mask & (1u << i)) || current != hand.body.get()) Release(hand);
-                if (!(mask & (1u << i)) || !current) continue;
+                if (current != hand.body.get()) Release(hand);
+                if (!current) continue;
                 auto* body = static_cast<RE::bhkRigidBody*>(current);
                 auto* rigid = static_cast<RE::hkpRigidBody*>(body->referencedObject.get());
                 if (!rigid) continue;
                 const auto filter = rigid->collidable.broadPhaseHandle.collisionFilterInfo.filter;
-                if (!hand.body) {
-                    if ((filter & 0x7f) != 56 || (filter & 0x4000)) continue;
+                if (!hand.body || (filter & Policy::Mask) != Policy::Ghost) {
+                    if ((filter & Policy::Mask) != 56) { Release(hand); continue; }
                     hand.body.reset(body);
-                    hand.before = filter;
-                } else if ((filter & Policy::Mask) != Policy::Ghost) {
-                    // HIGGS can rewrite its hand filter; do not suppress a foreign layer.
-                    if ((filter & 0x7f) != 56 || (filter & 0x4000)) { hand = {}; continue; }
                     hand.before = filter;
                 }
                 Write(hand, true);
@@ -66,20 +63,19 @@ namespace Thread::VRHands
         }
         void Sample()
         {
+            int button = -1;
+            if (loaded.load()) {
+                std::scoped_lock lock(Settings::vrHandsMutex);
+                if (Settings::bVRHandsGrabCollision) button = Settings::iVRHandsCollisionButton;
+            }
+            if (button < 0 || button > 2) { desired = 0; return; }
             auto* player = RE::PlayerCharacter::GetSingleton();
             auto* ui = RE::UI::GetSingleton();
             const auto rank = player && GameForms::AnimatingFaction ?
                 player->GetFactionRank(const_cast<RE::TESFaction*>(GameForms::AnimatingFaction), true) : -1;
-            const bool scene = loaded.load() && player && !player->IsDead() && ui &&
+            const bool scene = player && !player->IsDead() && ui &&
                 !ui->IsMenuOpen(RE::MainMenu::MENU_NAME) && (rank == 1 || rank == 2);
-            bool enabled;
-            int button;
-            {
-                std::scoped_lock lock(Settings::vrHandsMutex);
-                enabled = Settings::bVRHandsGrabCollision;
-                button = Settings::iVRHandsCollisionButton;
-            }
-            if (!scene || !enabled || button < 0 || button > 2) { desired = 0; return; }
+            if (!scene) { desired = 0; return; }
             auto* system = RE::BSOpenVR::GetIVRSystem();
             unsigned mask = 0;
             for (unsigned i = 0; i < hands.size(); ++i) {
@@ -90,7 +86,7 @@ namespace Thread::VRHands
                     system->GetControllerState(device, &state, sizeof(state));
                 const bool grip = (state.ulButtonPressed & vr::ButtonMaskFromId(vr::k_EButton_Grip)) != 0;
                 const bool trigger = (state.ulButtonPressed & vr::ButtonMaskFromId(vr::k_EButton_SteamVR_Trigger)) != 0;
-                if (Policy::Suppress(scene, enabled, valid, Policy::Button(button, grip, trigger), api->IsHoldingObject(i != 0)))
+                if (valid && !Policy::Button(button, grip, trigger) && !api->IsHoldingObject(i != 0))
                     mask |= 1u << i;
             }
             desired = mask;

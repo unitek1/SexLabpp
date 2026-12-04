@@ -1,6 +1,5 @@
 #pragma once
 #include <RE/Skyrim.h>
-#include <SKSE/SKSE.h>
 
 // HIGGS interface 001 ABI prefix; no virtual destructor (slot order is fixed).
 namespace Thread::VRHands {
@@ -43,14 +42,5 @@ public:
     virtual bool IsHoldingObject(bool)=0;
     virtual void GetFingerValues(bool,float[5])=0;
     virtual void AddPreVrikPreHiggsCallback(NoArgCallback)=0;
-    virtual void AddPreVrikPostHiggsCallback(NoArgCallback)=0;
-    virtual void AddPostVrikPreHiggsCallback(NoArgCallback)=0;
-    virtual void AddPostVrikPostHiggsCallback(NoArgCallback)=0;
-    virtual bool Deprecated1(const std::string_view&,double&)=0;
-    virtual bool Deprecated2(const std::string&,double)=0;
-    virtual RE::NiTransform GetGrabTransform(bool)=0;
-    virtual void SetGrabTransform(bool,const RE::NiTransform&)=0;
-    virtual bool GetSettingDouble(const char*,double&)=0;
-    virtual bool SetSettingDouble(const char*,double)=0;
 };
 }

@@ -112,12 +112,8 @@ static void SKSEMessageHandler(SKSE::MessagingInterface::Message* message)
         }).detach();
         break;
     case SKSE::MessagingInterface::kPreLoadGame:
-        Thread::VRHands::SetLoaded(false);
-        Thread::VRAnimObjects::Reset();
-        Thread::VRPivot::Reset();
-        break;
     case SKSE::MessagingInterface::kNewGame:
-        Thread::VRHands::SetLoaded(true);
+        Thread::VRHands::SetLoaded(message->type == SKSE::MessagingInterface::kNewGame);
         Thread::VRAnimObjects::Reset();
         Thread::VRPivot::Reset();
         break;
