@@ -33,11 +33,13 @@ String function GetStringVer()
 EndFunction
 
 Event OnVersionUpdate(int version)
+	EnsureVRPosePage()
 EndEvent
 
 Event OnGameReload()
 	RegisterForModEvent("SKICP_pageSelected", "OnPageSelected")
 	parent.OnGameReload()
+	EnsureVRPosePage()
 EndEvent
 
 Event OnConfigInit()
@@ -53,6 +55,7 @@ Event OnConfigInit()
 	Pages[8] = "$SSL_EnjoymentSettings"
 	Pages[9] = "$SSL_PlayerHotkeys"
 	Pages[10] = "$SSL_RebuildClean"
+	EnsureVRPosePage()
 
 	; Animation Settings
 	_PlFurnOpt = new String[5]
@@ -113,6 +116,7 @@ Event OnConfigInit()
 EndEvent
 
 Event OnConfigOpen()
+	EnsureVRPosePage()
 	If(PlayerRef.GetLeveledActorBase().GetSex() == 0)
 		Pages[0] = "$SSL_SexJournal"
 	Else
@@ -159,6 +163,24 @@ endEvent
 ; --- Config Pages						                        --- ;
 ; ------------------------------------------------------- ;
 
+; Append on existing saves without rerunning other page initialization.
+Function EnsureVRPosePage()
+	If (sslSystemConfig.CheckForSkyrimVR() && Pages.Length > 0 && Pages.Find("VR Pose Tilt") < 0)
+		Pages = PapyrusUtil.PushString(Pages, "VR Pose Tilt")
+	EndIf
+EndFunction
+
+Function VRPoseTilt()
+	SetCursorFillMode(TOP_TO_BOTTOM)
+	AddHeaderOption("VR Pose Tilt")
+	AddStateOptionBool("bVRPoseEnabled", "Enable pose tilt (experimental)")
+	AddStateOptionSlider("fVRPoseMaxTiltDegrees", "Maximum tilt (degrees)", 180, 0, 180, 1)
+	AddStateOptionSlider("fVRPoseSmoothingSeconds", "Smoothing (seconds)", 0.25, 0, 3, 0.05, "{2}")
+	AddStateOptionSlider("fVRPoseDeadzoneDegrees", "Deadzone (degrees)", 8, 0, 45, 1)
+	AddStateOptionKey("iVRPoseToggleKey", "Toggle tilt key")
+	AddStateOptionBool("bVRPoseRealityGestures", "Physical gesture directions")
+EndFunction
+
 Event OnPageReset(string page)
 	If (!SystemAlias.IsInstalled)
 		InstallMenu()
@@ -186,6 +208,8 @@ Event OnPageReset(string page)
 			EnjoymentSettings()
 		ElseIf (page == "$SSL_PlayerHotkeys")
 			PlayerHotkeys()
+		ElseIf (page == "VR Pose Tilt")
+			VRPoseTilt()
 		ElseIf (page == "$SSL_RebuildClean")
 			RebuildClean()
 		EndIf
@@ -1140,6 +1164,9 @@ Event OnSelectST()
 		bool newValue = !sslSystemConfig.GetSettingBool(s[0])
 		sslSystemConfig.SetSettingBool(s[0], newValue)
 		SetToggleOptionValueST(newValue)
+		If (StringUtil.Find(s[0], "bVRPose") == 0)
+			Config.RefreshPoseVRIK()
+		EndIf
 	Else
 		Log("Unrecognized toggle-setting: " + s[0])
 	EndIf
@@ -1206,6 +1233,9 @@ Event OnSliderAcceptST(float value)
 		SetSliderOptionValueST(value, s[5])
     Else
         Log("Unknown slider setting: " + s[0])
+	EndIf
+	If (StringUtil.Find(s[0], "fVRPose") == 0)
+		Config.RefreshPoseVRIK()
 	EndIf
 EndEvent
 
@@ -1420,6 +1450,9 @@ Event OnKeyMapChangeST(int newKeyCode, string conflictControl, string conflictNa
   EndIf
 	sslSystemConfig.SetSettingInt(s[i], newKeyCode)
   SetKeyMapOptionValueST(newKeyCode)
+  If (s[i] == "iVRPoseToggleKey")
+    Config.RefreshPoseVRIK()
+  EndIf
 EndEvent
 
 Event OnHighlightST()

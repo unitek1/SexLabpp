@@ -1,5 +1,7 @@
 #pragma once
 
+#include <mutex>
+
 struct StringCmp
 {
     bool operator()(const std::string& a_lhs, const std::string& a_rhs) const { return _strcmpi(a_lhs.c_str(), a_rhs.c_str()) < 0; }
@@ -7,6 +9,8 @@ struct StringCmp
 
 struct Settings
 {
+    // Native pose snapshots must hold this mutex while copying settings.
+    static inline std::recursive_mutex vrPoseMutex;
     static void Initialize();
     static void Save();
 

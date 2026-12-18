@@ -125,3 +125,11 @@ MCM_SETTING(iEnjGameMagickaCost, 10)
 MCM_SETTING(iGameEnjAdjAmount, 1)
 MCM_SETTING(bGameRequiredOnHighEnj, false)
 MCM_SETTING(bGameSpamDelayPenalty, false)
+
+// VR pose tilt (Settings.yaml / MCM only; opt-in)
+MCM_SETTING(bVRPoseEnabled, false)
+MCM_SETTING(fVRPoseMaxTiltDegrees, 180.0f)
+MCM_SETTING(fVRPoseSmoothingSeconds, 0.25f)
+MCM_SETTING(fVRPoseDeadzoneDegrees, 8.0f)
+MCM_SETTING(iVRPoseToggleKey, 65)  // DIK_F7
+MCM_SETTING(bVRPoseRealityGestures, true)

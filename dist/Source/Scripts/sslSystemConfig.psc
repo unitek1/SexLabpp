@@ -1041,6 +1041,10 @@ Function Reload()
   _Hooks = sslUtility.ClearNoneThreadHook(_Hooks)
   HasVRIK = CheckForSkyrimVR() && CheckForVRIK()
   InitFootStepVariablesVR()
+  UnregisterForModEvent("SLVR_CameraRecover")
+  If (_bAnimatingVR && HasVRIK)
+    RegisterForModEvent("SLVR_CameraRecover", "OnVRCameraRecovery")
+  EndIf
 
   UnregisterForAllKeys()
   RegisterForKey(ToggleFreeCamera)
@@ -1438,7 +1442,7 @@ Function RefreshConfigsVRIK(bool abOverrideConfig=false, int aiPOVMode=-1, \
   If (afHeightAdjSpeed != -1.0)
     _fHeightAdjSpeed = afHeightAdjSpeed
   EndIf
-  If (abTrackHead != -1)
+  If (abTrackHead != -1 && !((VR_1st_HMD || VR_1st_FREE) && GetSettingBool("bVRPoseEnabled")))
     _bTrackHead = abTrackHead as bool
   EndIf
   If (aiTrackHands != -1)
@@ -1464,7 +1468,24 @@ Function RefreshConfigsVRIK(bool abOverrideConfig=false, int aiPOVMode=-1, \
   EndIf
 EndFunction
 
+; Reapply only the active session; never capture a new VRIK settings snapshot.
+Function RefreshPoseVRIK()
+  If (_bAnimatingVR && HasVRIK)
+    RefreshConfigsVRIK()
+    ApplyConfigsVRIK(true)
+  EndIf
+EndFunction
+
+Event OnVRCameraRecovery(string eventName, string reason, float amount, Form sender)
+  If (_bAnimatingVR && (POVModeVR == VRIK_FPP_HMD || POVModeVR == VRIK_FPP_FREE) && HasVRIK)
+    RefreshPoseVRIK()
+  EndIf
+EndEvent
+
 Function ApplyConfigsVRIK(bool abEnabled)
+  If (!abEnabled)
+    UnregisterForModEvent("SLVR_CameraRecover")
+  EndIf
   If (!HasVRIK)
     return
   EndIf
@@ -1524,6 +1545,10 @@ Function ApplyConfigsVRIK(bool abEnabled)
   VRIK.VrikSetSetting("lockHmdSpeed", _fLockHmdSpeed)
   ; Other Configs
   _bAnimatingVR = true
+  If (CheckForSkyrimVR())
+    RegisterForModEvent("SLVR_CameraRecover", "OnVRCameraRecovery")
+  EndIf
+  SendModEvent("SLVR_CameraAlign")
   _bRepositionVRIK = (POVModeVR == VRIK_FPP_HMD || POVModeVR == VRIK_FPP_FREE)
   FastAlignVRIK()
   SexLabUtil.SetActorMovement(Game.GetPlayer(), 2)

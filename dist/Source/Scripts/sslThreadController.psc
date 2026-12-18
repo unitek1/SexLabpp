@@ -523,6 +523,7 @@ Function VRHandleGesture(String asEventName, String Foobar, float Presses, Form 
 	If (Utility.IsInMenuMode() || _SkipGestureEvents)
 		return
 	EndIf
+	asEventName = SexLabUtil.ResolveVRGesture(asEventName, Presses)
 	string asEvent = StringUtil.Substring(asEventName, 5)
 	; SceneHUD
 	If (asEvent == "R_Forward")

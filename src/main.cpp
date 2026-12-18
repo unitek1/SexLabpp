@@ -5,6 +5,7 @@
 #include "Thread/Collision/CollisionHandler.h"
 #include "Thread/Hooks.h"
 #include "Thread/VRAnimObjects.h"
+#include "Thread/PoseTilt.h"
 #include "Thread/Interface/FurnSelectMenu.h"
 #include "Thread/Interface/SceneHUD.h"
 #include "Thread/Interface/StageSelectMenu.h"
@@ -95,6 +96,7 @@ static void SKSEMessageHandler(SKSE::MessagingInterface::Message* message)
                 std::_Exit(EXIT_FAILURE);
             return;
         }
+        Thread::PoseTilt::Initialize();
         Thread::Hooks::Install();
         Thread::Collision::CollisionHandler::Install();
         Registry::Library::GetSingleton()->Initialize();
@@ -109,11 +111,15 @@ static void SKSEMessageHandler(SKSE::MessagingInterface::Message* message)
         }).detach();
         break;
     case SKSE::MessagingInterface::kPreLoadGame:
+        Thread::VRAnimObjects::Reset();
+        Thread::PoseTilt::OnLoadBoundary(false);
+        break;
     case SKSE::MessagingInterface::kNewGame:
         Thread::VRAnimObjects::Reset();
+        Thread::PoseTilt::OnLoadBoundary(true);
         break;
     case SKSE::MessagingInterface::kPostLoadGame:
-        // EventHandler::GetSingleton()->Register();
+        Thread::PoseTilt::OnLoadBoundary(message->data != nullptr);
         Thread::Instance::RestoreActorsAfterLoad();
         break;
     }

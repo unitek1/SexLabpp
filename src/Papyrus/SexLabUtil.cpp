@@ -1,7 +1,13 @@
 #include "Papyrus/SexLabUtil.h"
+#include "Thread/PoseTilt.h"
 
 namespace Papyrus::SexLabUtil
 {
+    std::string ResolveVRGesture(RE::StaticFunctionTag*, std::string original, float presses)
+    {
+        return Thread::PoseTilt::ResolveGesture(std::move(original), presses);
+    }
+
     bool HasKeywordSub(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, RE::TESForm* a_form, std::string_view a_substring)
     {
         if (!a_form) {

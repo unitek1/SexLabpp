@@ -2,8 +2,19 @@
 
 #include <SimpleIni.h>
 
+namespace
+{
+    bool IsVRPoseSetting(std::string_view key)
+    {
+        return key == "bVRPoseEnabled" || key == "fVRPoseMaxTiltDegrees" ||
+            key == "fVRPoseSmoothingSeconds" || key == "fVRPoseDeadzoneDegrees" ||
+            key == "iVRPoseToggleKey" || key == "bVRPoseRealityGestures";
+    }
+}
+
 void Settings::Initialize()
 {
+    std::scoped_lock lock(vrPoseMutex);
     InitializeYAML();
     InitializeINI();
     InitializeData();
@@ -19,6 +30,7 @@ struct is_vector<std::vector<T, Alloc>> : std::true_type
 
 void Settings::InitializeYAML()
 {
+    std::scoped_lock lock(vrPoseMutex);
     if (!fs::exists(YAMLPATH)) {
         logger::error("No Settings file (yaml) in {}", YAMLPATH);
         return;
@@ -27,6 +39,8 @@ void Settings::InitializeYAML()
     try {
         const auto yaml = YAML::LoadFile(YAMLPATH);
         const auto ReadMCM = [&yaml]<typename T>(const char* a_key, T& a_out) {
+            if (!REL::Module::IsVR() && IsVRPoseSetting(a_key))
+                return;
             if (!yaml[a_key].IsDefined())
                 return;
             const auto val = yaml[a_key].as<T>();
@@ -50,6 +64,7 @@ void Settings::InitializeYAML()
 
 void Settings::InitializeINI()
 {
+    std::scoped_lock lock(vrPoseMutex);
     if (!fs::exists(INIPATH)) {
         logger::error("No Settings file (ini) in {}", INIPATH);
         return;
@@ -116,8 +131,10 @@ void Settings::InitializeData()
 
 void Settings::Save()
 {
+    std::scoped_lock lock(vrPoseMutex);
     YAML::Node settings{};
-#define MCM_SETTING(STR, DEFAULT) settings[#STR] = STR;
+#define MCM_SETTING(STR, DEFAULT) \
+    if (REL::Module::IsVR() || !IsVRPoseSetting(#STR)) settings[#STR] = STR;
 #include "mcm.def"
 #undef MCM_SETTING
 
