@@ -21,7 +21,6 @@ namespace EyeAnchor
     inline RE::BGSHeadPart* cachedPart{};
     inline RE::TESRace* cachedRace{};
     inline std::string cachedModel;
-    inline const char* source = "none";
     inline bool initialized = false;
     inline eyeMath::IdleReference idleReference;
     inline std::chrono::steady_clock::time_point nextCheck{};
@@ -52,7 +51,6 @@ namespace EyeAnchor
         cachedPart = nullptr;
         cachedRace = nullptr;
         cachedModel.clear();
-        source = "none";
         initialized = false;
         idleReference.Reset();
         nextCheck = {};
@@ -114,7 +112,6 @@ namespace EyeAnchor
                 if (!Under(sh.node.get(), face) || sh.node->GetGeometryRuntimeData().skinInstance.get() != sh.skin.get())
                     detached = true;
             if (!initialized || newNodes || part != cachedPart || model != cachedModel || detached) {
-                const auto start = std::chrono::steady_clock::now();
                 Clear();
                 nextCheck = now + std::chrono::seconds(1);
                 initialized = true;
@@ -138,8 +135,6 @@ namespace EyeAnchor
                         shapes.clear();
                     }
                 }
-                if (!bounds.empty())
-                    source = "eye_headpart_bounds";
                 if (bounds.empty() && face) {
                     candidates.clear();
                     budget = 512;
@@ -157,20 +152,13 @@ namespace EyeAnchor
                             shapes.clear();
                         }
                     }
-                    if (!bounds.empty())
-                        source = "eye_shader_bounds";
                 }
-                const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
-                logger::info("[SLP_VR_EYE_ANCHOR] cache source={} headpart={} model={} shapes={} bound_points={} rebuild_us={}; geometry bounds are an approximate eye midpoint, not a tracked optical pupil", source, editor ? editor : "none", model, shapes.size(), bounds.size(), us);
             }
         }
         // Non-scene fallback only: capture a stable upright, already-aligned 1P pose.
         // Never learn a fallback from the animation being corrected.
         auto* camera = RE::PlayerCamera::GetSingleton();
-        const bool wasReady = idleReference.Ready();
         idleReference.Observe(T(head->world), hmd, dt, !inSession && bounds.empty() && camera && camera->IsInFirstPerson());
-        if (!wasReady && idleReference.Ready())
-            logger::info("[SLP_VR_EYE_ANCHOR] idle head-relative fallback captured; verified optical eye unavailable; relative point only");
     }
     // Static skin bind rotation maps the eye mesh's authored axes into Head local
     // axes. It does not learn the player's idle HMD/IK posture. Ambiguity falls back.
@@ -197,7 +185,7 @@ namespace EyeAnchor
         }
         return have;
     }
-    inline bool Resolve(tilt::V& target, const char*& used)
+    inline bool Resolve(tilt::V& target)
     {
         if (!cachedHead)
             return false;
@@ -217,10 +205,8 @@ namespace EyeAnchor
             if (weights <= 0)
                 return false;
             target = total * (1.f / weights);
-            used = source;
         } else if (idleReference.Ready()) {
             target = tilt::point(head, idleReference.Local());
-            used = "idle_head_relative";
         } else
             return false;
         const auto d = target - head.pos;

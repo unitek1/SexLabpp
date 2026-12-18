@@ -37,8 +37,6 @@ namespace positionStability
 
       public:
         Phase Current() const { return phase; }
-        Sample Last() const { return sample; }
-        bool RecoveryUsed() const { return used; }
         void Reset() { *this = State{}; }
         void ManualRetry() { Reset(); }  // Explicit user action grants one fresh recovery attempt.
         void Transition(bool retry = false)

@@ -55,25 +55,6 @@ namespace tilt
         r.e[2][1] += s * axis.x;
         return r;
     }
-    inline V limitedUp(V up, float maxRadians)
-    {
-        up = unit(up);
-        const float angle = std::acos(std::clamp(up.z, -1.f, 1.f));
-        if (angle <= maxRadians)
-            return up;
-        V axis = cross({ 0, 0, 1 }, up);
-        if (dot(axis, axis) < 0.000001f)
-            axis = { 0, 1, 0 };
-        return axisAngle(axis, maxRadians) * V{ 0, 0, 1 };
-    }
-    inline M swing(V up)
-    {
-        up = unit(up);
-        V axis = cross({ 0, 0, 1 }, up);
-        if (dot(axis, axis) < 0.000001f)
-            return up.z < 0 ? axisAngle({ 0, 1, 0 }, 3.14159265359f) : M{};
-        return axisAngle(axis, std::acos(std::clamp(up.z, -1.f, 1.f)));
-    }
     struct Q
     {
         float w{ 1 }, x{}, y{}, z{};
@@ -144,9 +125,6 @@ namespace tilt
         const float a = angle(q);
         return a > maxRadians ? slerp({}, q, maxRadians / a) : q;
     }
-    // Absolute frame reconstruction: the calibrated local bone axes cancel bind pose.
-    inline M poseFrame(M boneWorld, M boneInHeading, M heading) { return boneWorld * transpose(boneInHeading) * transpose(heading); }
-
     struct T
     {
         M rot;

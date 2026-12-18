@@ -47,10 +47,7 @@ namespace ownedRotation
                 return Result::None;
             if (!rotationSafety::finite(livePivot) || !rotationSafety::transform(current) || !rotationSafety::transform(before) || !rotationSafety::transform(written))
                 return Result::InvalidInput;
-            // Observed engine tracking reset: RoomNode local translation becomes the
-            // negative previous tracking XY with zero Z, independently of its rotation.
-            // Only recognize this narrow signature when our pivot offset is substantial;
-            // never subtract the old offset twice, never restore a cached absolute pose.
+            // A tracking reset cancels the previous XY pivot and sets Z to zero.
             const tilt::V reset{ -pivot.x, -pivot.y, 0 };
             const auto resetDelta = current.pos - reset, offset = written.pos - before.pos;
             const bool translationReset = tilt::dot(resetDelta, resetDelta) <= 0.1f * 0.1f && tilt::dot(offset, offset) > 1.f;
@@ -63,9 +60,7 @@ namespace ownedRotation
             // A foreign rotation has ambiguous composition order; retain ownership and defer.
             if (!tilt::approxEqual(current.rot, written.rot))
                 return Result::ForeignRotation;
-            // Preserve the live tracking point, not the pivot from last frame.
-            // Use current translation and scale. A large external translation is not an
-            // excuse to strand our rotation, and is never replaced by a cached position.
+            // Undo around the live pivot to preserve external movement.
             if (translationReset) {
                 candidate = current;
                 candidate.rot = before.rot;
@@ -130,9 +125,7 @@ namespace ownedRotation
             if (!rotationSafety::transform(current) || !rotationSafety::finite(livePivot))
                 return Result::InvalidInput;
             const auto e = Inspect(current, livePivot);
-            // A tracking refresh can occur after the render write. Accept only the same
-            // narrow XY cancellation/Z=0 signature from live or one-callback-lag tracking,
-            // with a known rotation and unchanged scale. No tolerance expansion.
+            // A tracking reset may lag the render write by one callback.
             const bool freshReset = e.liveReset <= .1f || (e.previousReset >= 0 && e.previousReset <= .1f);
             const bool intact = tilt::approxEqual(current.pos, written.pos);
             previousTracking = livePivot;

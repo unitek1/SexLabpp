@@ -1,14 +1,12 @@
 #pragma once
 #include "TiltMath.h"
 #include <array>
-#include <cstdint>
-namespace frameDiagnostic
+namespace gestureHistory
 {
     struct Sample
     {
         double time{};
-        std::uint64_t frame{};
-        tilt::T room{}, hmd{};
+        tilt::M room{}, hmd{};
         tilt::V left{}, right{}, headset{};  // Current local-chain positions in Room coordinates.
     };
     // Fixed numeric ring: no heap allocation or string work in the sampling path.
@@ -20,7 +18,7 @@ namespace frameDiagnostic
 
       public:
         void Clear() { count = next = 0; }
-        void Push(Sample s)
+        void Push(const Sample& s)
         {
             if (!std::isfinite(s.time))
                 return;
@@ -40,19 +38,4 @@ namespace frameDiagnostic
             return nullptr;
         }
     };
-    inline tilt::V ViewDisplacement(tilt::V roomDelta, tilt::M rawRoom, tilt::M correctedHmd)
-    {
-        return tilt::transpose(correctedHmd) * (rawRoom * roomDelta);
-    }
-    inline const char* Axis(tilt::V v)
-    {
-        const float x = std::abs(v.x), y = std::abs(v.y), z = std::abs(v.z);
-        if (std::max({ x, y, z }) < .5f)
-            return "small";
-        if (x >= y && x >= z)
-            return v.x >= 0 ? "+X" : "-X";
-        if (y >= z)
-            return v.y >= 0 ? "+Y" : "-Y";
-        return v.z >= 0 ? "+Z" : "-Z";
-    }
 }

@@ -26,7 +26,7 @@ namespace Thread::PoseTilt
         {
             bool enabled{}, gestures{ true };
             float max{ 180 }, smoothing{ .25f }, deadzone{ 8 };
-            int key{ 65 };
+            int key{ -1 }, virtualKey{};
         } config;
         bool installed{}, loaded{}, active{}, calibrated{}, fault{}, pending{}, recoveryRequested{};
         RE::NiPointer<RE::NiNode> room;
@@ -43,7 +43,7 @@ namespace Thread::PoseTilt
         float frameDt{ .011f };
         std::atomic_bool realign{};
         std::mutex historyMutex;
-        frameDiagnostic::History<> history;
+        gestureHistory::History<> history;
         struct Answer
         {
             std::string original, resolved;
@@ -52,7 +52,6 @@ namespace Thread::PoseTilt
         };
         std::array<Answer, 16> answers;
         std::size_t answerNext{};
-        std::uint64_t frame{};
         double Time() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
         tilt::V Read(RE::NiPoint3 p) { return { p.x, p.y, p.z }; }
         tilt::T Read(const RE::NiTransform& t) { return EyeAnchor::T(t); }
@@ -185,24 +184,25 @@ namespace Thread::PoseTilt
                 fault = false;
             }
             if (oldKey != config.key || wasEnabled != config.enabled) {
-                const int key = VirtualKey(config.key);
-                controls.Rebind(key && (GetAsyncKeyState(key) & 0x8000) != 0);
+                config.virtualKey = VirtualKey(config.key);
+                controls.Rebind(config.virtualKey && (GetAsyncKeyState(config.virtualKey) & 0x8000) != 0);
             }
         }
-        void SampleHands(RE::PlayerCharacter* p, bool ready)
+        void SampleHands(RE::PlayerCharacter* p)
         {
             auto* n = p ? p->GetVRNodeData() : nullptr;
-            if (!ready || !n || !n->RoomNode || !n->HmdNode || !n->LeftWandNode || !n->RightWandNode)
+            if (!n || !n->RoomNode || !n->HmdNode || !n->LeftWandNode || !n->RightWandNode)
                 return;
-            frameDiagnostic::Sample s;
+            gestureHistory::Sample s;
             s.time = Time();
-            s.frame = frame;
-            s.room = Read(n->RoomNode->world);
-            s.hmd = Read(n->HmdNode->world);
-            if (rotationSafety::transform(s.room) && rotationSafety::transform(s.hmd) &&
+            const auto roomWorld = Read(n->RoomNode->world);
+            const auto hmdWorld = Read(n->HmdNode->world);
+            if (rotationSafety::transform(roomWorld) && rotationSafety::transform(hmdWorld) &&
                 LivePivot(n->LeftWandNode.get(), n->RoomNode.get(), s.left) && LivePivot(n->RightWandNode.get(), n->RoomNode.get(), s.right) &&
                 LivePivot(n->HmdNode.get(), n->RoomNode.get(), s.headset)) {
                 std::scoped_lock lock(historyMutex);
+                s.room = roomWorld.rot;
+                s.hmd = hmdWorld.rot;
                 history.Push(s);
             }
         }
@@ -210,7 +210,6 @@ namespace Thread::PoseTilt
         {
             SettingsSnapshot();
             pending = false;
-            ++frame;
             const auto now = Clock::now();
             frameDt = previous.time_since_epoch().count() ? std::clamp(std::chrono::duration<float>(now - previous).count(), .0001f, .1f) : .011f;
             previous = now;
@@ -224,8 +223,9 @@ namespace Thread::PoseTilt
                 recoveryAfter = {};
                 fault = false;
             }
-            const int key = VirtualKey(config.key);
-            const auto change = controls.Tick(key && (GetAsyncKeyState(key) & 0x8000) != 0, Foreground(), session);
+            const int key = config.virtualKey;
+            const bool foreground = Foreground();
+            const auto change = controls.Tick(key && (GetAsyncKeyState(key) & 0x8000) != 0, foreground, session);
             if (change == poseControls::Change::On) {
                 stability.ManualRetry();
                 tracking.Reset();
@@ -244,7 +244,8 @@ namespace Thread::PoseTilt
                 calibrated = false;
             }
             const bool restored = Undo();
-            SampleHands(p, restored);
+            if (restored && config.enabled && config.gestures)
+                SampleHands(p);
             ViewTurn::eligible = false;
             if (!session) {
                 stability.Reset();
@@ -253,7 +254,7 @@ namespace Thread::PoseTilt
                 recoveryRequested = false;
                 fault = false;
             }
-            const bool eligible = config.enabled && loaded && p && p->Is3DLoaded() && !p->IsDead() && ui && !ui->GameIsPaused() && Foreground();
+            const bool eligible = config.enabled && loaded && p && p->Is3DLoaded() && !p->IsDead() && ui && !ui->GameIsPaused() && foreground;
             if (!eligible || controls.Suppressed() || (session && !returnRecovery::FirstPerson(Settings::iPOVModeVR)) || !restored) {
                 tracking.Reset();
                 stability.Transition();
@@ -362,8 +363,7 @@ namespace Thread::PoseTilt
                 if (EyeAnchor::BindFrame(bind))
                     reference = bind;
                 tilt::V eye{};
-                const char* source{};
-                const bool haveEye = EyeAnchor::Resolve(eye, source);
+                const bool haveEye = EyeAnchor::Resolve(eye);
                 const bool bridge = returning.Allowed(haveEye, hmd.pos, hw.pos, eye, parent, 128);
                 positionStability::Config limits;
                 if (bridge)
@@ -436,12 +436,12 @@ namespace Thread::PoseTilt
                     return RE::BSEventNotifyControl::kContinue;
                 if (e->eventName == "SLVR_CameraAlign")
                     realign = true;
-                const std::string name = e->eventName.c_str() ? e->eventName.c_str() : "";
+                const std::string_view name = e->eventName.c_str() ? e->eventName.c_str() : "";
                 if (realityGesture::DirectionEvent(name)) {
                     std::scoped_lock lock(historyMutex);
                     const double now = Time();
                     const auto result = realityGesture::Resolve(history, now, name[5] == 'R');
-                    answers[answerNext] = { name, result.valid ? name.substr(0, 7) + result.direction : name, e->numArg, now };
+                    answers[answerNext] = { std::string(name), result.valid ? std::string(name.substr(0, 7)) + result.direction : std::string(name), e->numArg, now };
                     answerNext = (answerNext + 1) % answers.size();
                 }
                 return RE::BSEventNotifyControl::kContinue;

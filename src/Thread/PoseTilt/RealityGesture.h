@@ -1,5 +1,5 @@
 #pragma once
-#include "DiagnosticHistory.h"
+#include "GestureHistory.h"
 #include "RotationSafety.h"
 #include <string_view>
 namespace realityGesture
@@ -8,13 +8,10 @@ namespace realityGesture
     {
         bool valid = false;
         const char* direction = "";
-        tilt::V delta{};
-        double window{};
     };
     inline Decision Classify(tilt::V delta, float minimum = 4, float dominance = 1.15f)
     {
         Decision d;
-        d.delta = delta;
         if (!rotationSafety::finite(delta))
             return d;
         const float a[3]{ std::abs(delta.x), std::abs(delta.y), std::abs(delta.z) };
@@ -45,7 +42,7 @@ namespace realityGesture
     // Room-local tracking excludes authored character/world yaw and our Room transform.
     // Freeze the horizontal headset basis at the beginning of the chosen window.
     template <std::size_t N>
-    Decision Resolve(const frameDiagnostic::History<N>& history, double eventTime, bool right)
+    Decision Resolve(const gestureHistory::History<N>& history, double eventTime, bool right)
     {
         const auto* end = history.AtOrBefore(eventTime);
         if (!end || eventTime - end->time > .15)
@@ -54,7 +51,7 @@ namespace realityGesture
             const auto* start = history.AtOrBefore(eventTime - window);
             if (!start || eventTime - window - start->time > .15)
                 continue;
-            const auto tracking = tilt::transpose(start->room.rot) * start->hmd.rot;
+            const auto tracking = tilt::transpose(start->room) * start->hmd;
             auto forward = tracking * tilt::V{ 0, 1, 0 };
             forward.z = 0;
             if (!rotationSafety::finite(forward) || tilt::dot(forward, forward) < .01f)
@@ -65,10 +62,8 @@ namespace realityGesture
             const auto b = (right ? end->right : end->left) - end->headset;
             const auto delta = b - a;
             auto d = Classify({ tilt::dot(delta, side), tilt::dot(delta, forward), delta.z });
-            if (d.valid) {
-                d.window = window;
+            if (d.valid)
                 return d;
-            }
         }
         return {};
     }
