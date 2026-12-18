@@ -226,7 +226,7 @@ namespace Registry::Animation
         if (assignments.empty()) {
             return {};
         }
-        std::ranges::sort(assignments);
+        std::ranges::sort(assignments, std::less<>{});
 
 #ifdef DEBUG
         logger::info("Scene: {} | Found {} assignments", id, assignments.size());

@@ -120,7 +120,7 @@ namespace Registry
         void RemoveExtraTag(const RE::BSFixedString& a_tag);
         bool HasExtraTag(const RE::BSFixedString& a_tag) const;
         bool HasAnnotation(const RE::BSFixedString& a_tag) const;
-        _NODISCARD stl::enumeration<Tag> GetEffectiveBaseTags() const { return _basetags | _annoBasetags; }
+        _NODISCARD stl::enumeration<Tag> GetEffectiveBaseTags() const { return (_basetags | _annoBasetags).get(); }
 
         stl::enumeration<Tag> _basetags;
         stl::enumeration<Tag> _annoBasetags;
