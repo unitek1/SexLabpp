@@ -133,7 +133,6 @@ namespace tilt
     };
     inline V point(T t, V p) { return t.pos + (t.rot * p) * t.scale; }
     inline V inversePoint(T t, V p) { return (transpose(t.rot) * (p - t.pos)) * (1 / t.scale); }
-    inline T around(T base, V pivot, M q) { return { base.rot * q, base.pos + (base.rot * (pivot - q * pivot)) * base.scale, base.scale }; }
     // Remove only our rotation and its pivot translation. Preserve later translation
     // changes (e.g. VRIK's HMD lock); preserve the current pivot's world position.
     inline T removeOwned(T current, T before, V pivot)

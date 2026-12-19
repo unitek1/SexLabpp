@@ -26,8 +26,8 @@ namespace rotationSafety
     inline bool quaternionValid(Q q) { return std::isfinite(q.w) && std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z) && std::abs(dot(q, q) - 1) < 0.02f; }
     inline T stableAround(T base, V pivot, M q)
     {
-        auto r = around(base, pivot, q);
-        r.rot = clean(r.rot);
+        auto r = base;
+        r.rot = clean(base.rot * q);
         r.pos = base.pos + (base.rot * pivot - r.rot * pivot) * base.scale;
         return r;
     }

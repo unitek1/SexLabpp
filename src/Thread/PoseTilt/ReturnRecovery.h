@@ -34,16 +34,12 @@ namespace returnRecovery
             if (FirstPerson(mode))
                 bridge = true;
         }
-        bool Allowed(bool eyeAvailable, tilt::V hmd, tilt::V head, tilt::V eye, tilt::T parent, float limit) const
+        bool CanBridge(tilt::V hmd, tilt::V head, float limit) const
         {
-            if (!bridge || !eyeAvailable || !rotationSafety::finite(hmd) || !rotationSafety::finite(head))
+            if (!bridge || !rotationSafety::finite(hmd) || !rotationSafety::finite(head))
                 return false;
             const auto d = hmd - head;
-            if (tilt::dot(d, d) > limit * limit)
-                return false;
-            eyeMath::Plan plan;
-            const auto result = eyeMath::Correction(hmd, eye, parent, limit, plan);
-            return result == eyeMath::Result::Apply || result == eyeMath::Result::Unchanged;
+            return tilt::dot(d, d) <= limit * limit;
         }
     };
 }

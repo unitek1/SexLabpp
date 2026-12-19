@@ -11,12 +11,6 @@ namespace ownedRotation
         InvalidCandidate,
         ForeignTranslation
     };
-    enum class Removal
-    {
-        PreserveLive,
-        TrackingTranslationReset,
-        AlreadyRemoved
-    };
     class Write
     {
         bool pending = false;
@@ -38,110 +32,53 @@ namespace ownedRotation
             pending = true;
             return true;
         }
-        Result Plan(tilt::T current, tilt::T& candidate) const { return PlanAt(current, pivot, candidate); }
-        Result PlanAt(tilt::T current, tilt::V livePivot, tilt::T& candidate, Removal* mode = nullptr) const
+        Result PlanTracked(const tilt::T& current, tilt::V livePivot, tilt::T& candidate)
         {
-            if (mode)
-                *mode = Removal::PreserveLive;
             if (!pending)
                 return Result::None;
-            if (!rotationSafety::finite(livePivot) || !rotationSafety::transform(current) || !rotationSafety::transform(before) || !rotationSafety::transform(written))
+            if (!rotationSafety::transform(current) || !rotationSafety::finite(livePivot))
                 return Result::InvalidInput;
-            // A tracking reset cancels the previous XY pivot and sets Z to zero.
-            const tilt::V reset{ -pivot.x, -pivot.y, 0 };
-            const auto resetDelta = current.pos - reset, offset = written.pos - before.pos;
-            const bool translationReset = tilt::dot(resetDelta, resetDelta) <= 0.1f * 0.1f && tilt::dot(offset, offset) > 1.f;
-            if (translationReset && tilt::approxEqual(current.rot, before.rot)) {
-                candidate = current;
-                if (mode)
-                    *mode = Removal::AlreadyRemoved;
-                return Result::Ready;
-            }
-            // A foreign rotation has ambiguous composition order; retain ownership and defer.
-            if (!tilt::approxEqual(current.rot, written.rot))
-                return Result::ForeignRotation;
-            // Undo around the live pivot to preserve external movement.
-            if (translationReset) {
+
+            // Tracking can reset XY to the negative pivot one callback late.
+            const auto resetDelta = [&](tilt::V p) { return current.pos - tilt::V{ -p.x, -p.y, 0 }; };
+            const auto squared = [](tilt::V v) { return tilt::dot(v, v); };
+            const auto resetAt = [&](tilt::V p) { return std::sqrt(squared(resetDelta(p))) <= .1f; };
+            const bool freshReset = resetAt(livePivot) || (haveTracking && resetAt(previousTracking));
+            previousTracking = livePivot;
+            haveTracking = true;
+
+            if (!tilt::approxEqual(current.scale, written.scale))
+                return Result::ForeignTranslation;
+            const bool intact = tilt::approxEqual(current.pos, written.pos);
+            const float resetError = squared(resetDelta(pivot));
+            const bool nearWrite = squared(current.pos - written.pos) <= .01f;
+            const bool nearOriginal = squared(current.pos - before.pos) <= .01f;
+            if (!freshReset && !nearWrite && !nearOriginal && resetError > .01f)
+                return Result::ForeignTranslation;
+
+            // Never undo a translation twice or replace an unrelated rotation.
+            const bool reset = resetError <= .1f * .1f && squared(written.pos - before.pos) > 1.f;
+            if (!nearWrite || (!intact && (freshReset || tilt::approxEqual(current.pos, before.pos)))) {
+                if (!tilt::approxEqual(current.rot, written.rot) && !tilt::approxEqual(current.rot, before.rot))
+                    return Result::ForeignRotation;
                 candidate = current;
                 candidate.rot = before.rot;
-                if (mode)
-                    *mode = Removal::TrackingTranslationReset;
+                return Result::Ready;
+            }
+            if (reset && tilt::approxEqual(current.rot, before.rot)) {
+                candidate = current;
+                return Result::Ready;
+            }
+            if (!tilt::approxEqual(current.rot, written.rot))
+                return Result::ForeignRotation;
+            if (reset) {
+                candidate = current;
+                candidate.rot = before.rot;
             } else {
                 candidate = tilt::removeOwned(current, before, livePivot);
                 candidate.pos = candidate.pos - eyeOffset;
             }
             return rotationSafety::transform(candidate) ? Result::Ready : Result::InvalidCandidate;
-        }
-        // Runtime path: do not infer ownership of an arbitrary changed position.
-        Result PlanPaired(tilt::T current, tilt::V livePivot, tilt::T& candidate, Removal* mode = nullptr) const
-        {
-            if (!pending)
-                return Result::None;
-            if (!rotationSafety::transform(current) || !rotationSafety::finite(livePivot))
-                return Result::InvalidInput;
-            const auto length2 = [](tilt::V v) { return tilt::dot(v, v); };
-            const tilt::V reset{ -pivot.x, -pivot.y, 0 };
-            const bool resetSignature = length2(current.pos - reset) <= .01f;
-            const bool writtenPosition = length2(current.pos - written.pos) <= .01f;
-            const bool originalPosition = length2(current.pos - before.pos) <= .01f;
-            if (!tilt::approxEqual(current.scale, written.scale))
-                return Result::ForeignTranslation;
-            if (!resetSignature && !writtenPosition && !originalPosition)
-                return Result::ForeignTranslation;
-            const bool originalExact = tilt::approxEqual(current.pos, before.pos);
-            const bool writtenExact = tilt::approxEqual(current.pos, written.pos);
-            if (((originalPosition || resetSignature) && !writtenPosition) || (originalExact && !writtenExact)) {
-                if (!tilt::approxEqual(current.rot, written.rot) && !tilt::approxEqual(current.rot, before.rot))
-                    return Result::ForeignRotation;
-                candidate = current;
-                candidate.rot = before.rot;
-                if (mode)
-                    *mode = tilt::approxEqual(current.rot, before.rot) ? Removal::AlreadyRemoved : Removal::TrackingTranslationReset;
-                return Result::Ready;
-            }
-            return PlanAt(current, livePivot, candidate, mode);
-        }
-        struct Evidence
-        {
-            float savedReset{}, liveReset{}, previousReset{ -1 };
-            bool ownRotation{}, originalRotation{};
-        };
-        Evidence Inspect(tilt::T current, tilt::V livePivot) const
-        {
-            const auto distance = [](tilt::V a, tilt::V b) {const auto d=a-b;return std::sqrt(tilt::dot(d,d)); };
-            Evidence e;
-            e.savedReset = distance(current.pos, { -pivot.x, -pivot.y, 0 });
-            e.liveReset = distance(current.pos, { -livePivot.x, -livePivot.y, 0 });
-            if (haveTracking)
-                e.previousReset = distance(current.pos, { -previousTracking.x, -previousTracking.y, 0 });
-            e.ownRotation = tilt::approxEqual(current.rot, written.rot);
-            e.originalRotation = tilt::approxEqual(current.rot, before.rot);
-            return e;
-        }
-        Result PlanTracked(tilt::T current, tilt::V livePivot, tilt::T& candidate, Removal* mode = nullptr)
-        {
-            if (!pending)
-                return Result::None;
-            if (!rotationSafety::transform(current) || !rotationSafety::finite(livePivot))
-                return Result::InvalidInput;
-            const auto e = Inspect(current, livePivot);
-            // A tracking reset may lag the render write by one callback.
-            const bool freshReset = e.liveReset <= .1f || (e.previousReset >= 0 && e.previousReset <= .1f);
-            const bool intact = tilt::approxEqual(current.pos, written.pos);
-            previousTracking = livePivot;
-            haveTracking = true;
-            if (freshReset && !intact) {
-                if (!tilt::approxEqual(current.scale, written.scale))
-                    return Result::ForeignTranslation;
-                if (!e.ownRotation && !e.originalRotation)
-                    return Result::ForeignRotation;
-                candidate = current;
-                candidate.rot = before.rot;
-                if (mode)
-                    *mode = e.originalRotation ? Removal::AlreadyRemoved : Removal::TrackingTranslationReset;
-                return Result::Ready;
-            }
-            return PlanPaired(current, livePivot, candidate, mode);
         }
         void Commit() { pending = false; }
         // Only when a load boundary or a replaced RoomNode retires the old context.

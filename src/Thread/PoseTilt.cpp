@@ -216,20 +216,16 @@ namespace Thread::PoseTilt
             auto* p = RE::PlayerCharacter::GetSingleton();
             auto* ui = RE::UI::GetSingleton();
             const bool session = Session(p);
-            if (returning.Mode(session, Settings::iPOVModeVR)) {
-                stability.ManualRetry();
-                tracking.Reset();
-                recoveryRequested = false;
-                recoveryAfter = {};
-                fault = false;
-            }
+            const int mode = Settings::iPOVModeVR;
+            const bool entered = returning.Mode(session, mode);
             const int key = config.virtualKey;
             const bool foreground = Foreground();
             const auto change = controls.Tick(key && (GetAsyncKeyState(key) & 0x8000) != 0, foreground, session);
-            if (change == poseControls::Change::On) {
+            if (change == poseControls::Change::On)
+                returning.ManualRetry(mode);
+            if (entered || change == poseControls::Change::On) {
                 stability.ManualRetry();
                 tracking.Reset();
-                returning.ManualRetry(Settings::iPOVModeVR);
                 recoveryRequested = false;
                 recoveryAfter = {};
                 fault = false;
@@ -273,7 +269,8 @@ namespace Thread::PoseTilt
                 Stop();
                 return;
             }
-            EyeAnchor::Tick(p, head, Read(n->HmdNode->world), frameDt, session || Collision::CollisionHandler::HasActor(p->GetFormID()));
+            const bool registered = Collision::CollisionHandler::HasActor(p->GetFormID());
+            EyeAnchor::Tick(p, head, Read(n->HmdNode->world), frameDt, session || registered);
             tilt::M bind{};
             const bool bound = EyeAnchor::BindFrame(bind);
             if (bound) {
@@ -283,7 +280,7 @@ namespace Thread::PoseTilt
             }
             if (!session) {
                 Stop();
-                if (Collision::CollisionHandler::HasActor(p->GetFormID()) || EyeAnchor::Under(head, n->RoomNode.get()))
+                if (registered || EyeAnchor::Under(head, n->RoomNode.get()))
                     return;
                 const auto hw = Read(head->world), rw = Read(n->RoomNode->world);
                 if (!rotationSafety::transform(hw) || !rotationSafety::transform(rw))
@@ -294,7 +291,7 @@ namespace Thread::PoseTilt
                 calibrated = true;
                 return;
             }
-            if (!Collision::CollisionHandler::HasActor(p->GetFormID()) || fault) {
+            if (!registered || fault) {
                 tracking.Reset();
                 stability.Transition();
                 Stop();
@@ -364,9 +361,11 @@ namespace Thread::PoseTilt
                     reference = bind;
                 tilt::V eye{};
                 const bool haveEye = EyeAnchor::Resolve(eye);
-                const bool bridge = returning.Allowed(haveEye, hmd.pos, hw.pos, eye, parent, 128);
+                const bool bridge = haveEye && returning.CanBridge(hmd.pos, hw.pos, 128);
+                eyeMath::Plan eyePlan;
+                const auto eyeResult = haveEye ? eyeMath::Correction(hmd.pos, eye, parent, bridge ? 128.f : 32.f, eyePlan) : eyeMath::Result::Invalid;
                 positionStability::Config limits;
-                if (bridge)
+                if (bridge && (eyeResult == eyeMath::Result::Apply || eyeResult == eyeMath::Result::Unchanged))
                     limits.limit = 128;
                 const auto decision = stability.Observe(hmd.pos, hw.pos, frameDt, limits);
                 if (decision == positionStability::Action::HardFault) {
@@ -388,13 +387,13 @@ namespace Thread::PoseTilt
                     active = true;
                     motion.Reset();
                 }
-                latePose::Rotation plan;
-                if (!latePose::Plan(hw.rot, reference, ViewTurn::Step(frameDt), base.rot, filtered, starting, frameDt, config.smoothing, config.deadzone, config.max, plan) || !motion.Observe(hmd.pos)) {
+                tilt::Q nextRotation;
+                if (!latePose::Plan(hw.rot, reference, ViewTurn::Step(frameDt), base.rot, filtered, starting, frameDt, config.smoothing, config.deadzone, config.max, nextRotation) || !motion.Observe(hmd.pos)) {
                     Reject("rotation or motion");
                     Stop();
                     return;
                 }
-                filtered = plan.filtered;
+                filtered = nextRotation;
                 const auto pivot = tilt::inversePoint(base, hmd.pos);
                 const auto rotation = rotationSafety::clean(base.rot);
                 const auto correction = tilt::transpose(rotation) * tilt::matrix(filtered) * rotation;
@@ -403,15 +402,11 @@ namespace Thread::PoseTilt
                     Stop();
                     return;
                 }
-                eyeMath::Plan eyePlan;
-                tilt::V eyeLocal{}, eyeWorld{};
-                if (haveEye && eyeMath::Correction(hmd.pos, eye, parent, bridge ? 128.f : 32.f, eyePlan) == eyeMath::Result::Apply) {
-                    eyeLocal = eyePlan.parentDelta;
-                    eyeWorld = eyePlan.worldDelta;
-                }
+                if (eyeResult != eyeMath::Result::Apply)
+                    eyePlan = {};
                 auto written = rotationSafety::stableAround(local, pivot, correction);
-                written.pos = written.pos + eyeLocal;
-                if (!rotationSafety::transform(written) || !owned.Arm(local, written, pivot, eyeLocal)) {
+                written.pos = written.pos + eyePlan.parentDelta;
+                if (!owned.Arm(local, written, pivot, eyePlan.parentDelta)) {
                     Reject("write ownership");
                     Stop();
                     return;
@@ -419,7 +414,7 @@ namespace Thread::PoseTilt
                 Write(room->local, written);
                 Update(room.get());
                 const auto output = Read(n->HmdNode->world);
-                const auto error = output.pos - hmd.pos - eyeWorld;
+                const auto error = output.pos - hmd.pos - eyePlan.worldDelta;
                 if (!rotationSafety::transform(output) || !rotationSafety::finite(error) || tilt::dot(error, error) > 1 || !motion.Observe(output.pos)) {
                     Reject("output pivot");
                     Undo();

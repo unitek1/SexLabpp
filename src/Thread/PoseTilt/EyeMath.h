@@ -12,7 +12,6 @@ namespace eyeMath
     struct Plan
     {
         tilt::V worldDelta{}, parentDelta{};
-        float distance{};
     };
     inline Result Correction(tilt::V hmd, tilt::V target, tilt::T parent, float maxDistance, Plan& out)
     {
@@ -20,21 +19,19 @@ namespace eyeMath
         if (!rotationSafety::finite(hmd) || !rotationSafety::finite(target) || !rotationSafety::transform(parent) || !std::isfinite(maxDistance) || maxDistance <= 0)
             return Result::Invalid;
         out.worldDelta = target - hmd;
-        out.distance = std::sqrt(tilt::dot(out.worldDelta, out.worldDelta));
-        if (!std::isfinite(out.distance))
+        const float distance = std::sqrt(tilt::dot(out.worldDelta, out.worldDelta));
+        if (!std::isfinite(distance))
             return Result::Invalid;
-        if (out.distance > maxDistance)
+        if (distance > maxDistance)
             return Result::TooFar;
-        if (out.distance < .05f) {
+        if (distance < .05f) {
             out.worldDelta = {};
             return Result::Unchanged;
         }
         out.parentDelta = (tilt::transpose(parent.rot) * out.worldDelta) * (1.f / parent.scale);
         return rotationSafety::finite(out.parentDelta) ? Result::Apply : Result::Invalid;
     }
-}
-namespace eyeMath
-{
+
     class IdleReference
     {
         bool ready = false;

@@ -33,10 +33,8 @@ namespace positionStability
         bool have = false, used = false, ack = false;
         tilt::V lastHmd{}, lastHead{};
         float stable = 0, bad = 0, elapsed = 0;
-        Sample sample{};
 
       public:
-        Phase Current() const { return phase; }
         void Reset() { *this = State{}; }
         void ManualRetry() { Reset(); }  // Explicit user action grants one fresh recovery attempt.
         void Transition(bool retry = false)
@@ -74,6 +72,7 @@ namespace positionStability
                 return Action::HardFault;
             }
             const auto length = [](tilt::V v) { return std::sqrt(tilt::dot(v, v)); };
+            Sample sample;
             sample.distance = length(hmd - head);
             sample.hmdStep = have ? length(hmd - lastHmd) : 0;
             sample.headStep = have ? length(head - lastHead) : 0;
@@ -91,23 +90,6 @@ namespace positionStability
             if (phase == Phase::Held)
                 return Action::Hold;
             const bool stableMotion = had && sample.hmdStep <= 300.f * dt && sample.headStep <= 450.f * dt && sample.relativeStep <= 120.f * dt;
-            if (phase == Phase::Recovering) {
-                elapsed += dt;
-                if (ack && stableMotion && sample.distance <= c.limit * .75f)
-                    stable += dt;
-                else
-                    stable = 0;
-                if (stable >= c.recoveryStable) {
-                    phase = Phase::Running;
-                    bad = elapsed = 0;
-                    return Action::Apply;
-                }
-                if (elapsed >= c.recoveryTimeout) {
-                    phase = Phase::Held;
-                    return Action::Hold;
-                }
-                return Action::Wait;
-            }
             const auto fail = [&]() {
                 stable = bad = elapsed = 0;
                 if (used) {
@@ -119,18 +101,22 @@ namespace positionStability
                 phase = Phase::Recovering;
                 return Action::RequestRecovery;
             };
-            if (phase == Phase::Settling) {
+            const bool recovering = phase == Phase::Recovering;
+            if (recovering || phase == Phase::Settling) {
                 elapsed += dt;
-                if (stableMotion && sample.distance <= c.limit)
-                    stable += dt;
-                else
-                    stable = 0;
-                if (stable >= c.settle) {
+                const float limit = recovering ? c.limit * .75f : c.limit;
+                const bool settled = stableMotion && sample.distance <= limit && (!recovering || ack);
+                stable = settled ? stable + dt : 0;
+                if (stable >= (recovering ? c.recoveryStable : c.settle)) {
                     phase = Phase::Running;
                     bad = elapsed = 0;
                     return Action::Apply;
                 }
-                if (elapsed >= std::max(1.5f, c.settle + .5f))
+                if (recovering && elapsed >= c.recoveryTimeout) {
+                    phase = Phase::Held;
+                    return Action::Hold;
+                }
+                if (!recovering && elapsed >= std::max(1.5f, c.settle + .5f))
                     return fail();
                 return Action::Wait;
             }
