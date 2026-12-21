@@ -155,6 +155,7 @@ add_rules("common")
 target(PROJECT_NAME)
     set_enabled(get_config("build_dll"))
     add_installfiles("LICENSE", "NOTICE", "EXCEPTIONS.md", {prefixdir = "SexLab/Licenses"})
+    add_installfiles("lib/ImGui/ImGuiVRHelper/COPYING.LESSER", {prefixdir = "SexLab/Licenses/ImGuiVRHelper"})
     add_installfiles("licenses/LICENSE-Apache-2.0.txt", {prefixdir = "SexLab/Licenses/licenses"})
     add_installfiles("lib/CommonLibSSE-NG/COPYING.txt", "lib/CommonLibSSE-NG/EXCEPTIONS.md",
                      "lib/CommonLibSSE-NG/licenses/LICENSE-MIT.txt", {prefixdir = "SexLab/Licenses/CommonLibSSE-NG"})
