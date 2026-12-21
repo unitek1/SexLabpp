@@ -1,6 +1,7 @@
 #include "VRPassiveHUD.h"
 #include "../SceneHUD.h"
-#include "RE/B/BSOpenVR.h"
+#include "ImGuiVRHelper/ImGuiVRHelperTypes.h"
+#include <atomic>
 #include <Windows.h>
 
 #include <cstddef>
@@ -14,10 +15,7 @@ namespace Thread::Interface::UI::VRPassiveHUD
 {
     namespace Helper
     {
-        struct Frame;
-        struct PanelHandle { uint32_t width, height; ID3D11RenderTargetView* rtv; };
-        static_assert(sizeof(PanelHandle) == 16 && offsetof(PanelHandle, rtv) == 8);
-        constexpr uint32_t kClientFlag_HUDMode = 1u << 1;
+        using namespace ImGuiVRHelperPluginAPI;
         // Only the unchanged prefix of ImGuiVRHelper's public interface v1 is used.
         struct Interface
         {
@@ -40,36 +38,31 @@ namespace Thread::Interface::UI::VRPassiveHUD
 
         struct VRPanelInput {
             struct Sample {
-                bool pcValid{}, pcDown{}, pointerValid{}, axisValid{};
-                float pcX{}, pcY{}, pointerX{}, pointerY{}, trigger{};
+                bool pcValid{}, pcDown{}, pointerValid{}, wandReady{}, wandDown{};
+                float pcX{}, pcY{}, pointerX{}, pointerY{};
                 std::uint32_t device = ~0u;
             };
             struct Result { bool valid{}, down{}; float x{}, y{}; };
             enum Owner { None, Desktop, Wand } owner = None;
             std::uint32_t device = ~0u;
-            bool armed{}, triggerDown{}, pcArmed{};
+            bool armed{}, pcArmed{};
             void Reset() { *this = {}; }
             Result Update(const Sample& s) {
-                const bool axis = s.axisValid && std::isfinite(s.trigger) && s.trigger >= 0 && s.trigger <= 1;
-                if (!axis || device != s.device) armed = triggerDown = false;
+                if (!s.wandReady || !s.pointerValid || device != s.device) armed = false;
                 device = s.device;
-                if (axis) {
-                    if (!armed) armed = s.trigger <= 0.25f;
-                    else if (s.trigger >= 0.75f) triggerDown = true;
-                    else if (s.trigger <= 0.25f) triggerDown = false;
-                }
+                if (s.wandReady && s.pointerValid && !s.wandDown) armed = true;
                 if (!s.pcDown) pcArmed = true;
                 const bool captured = owner != None;
                 if (!captured) {
                     if (s.pcValid && s.pcDown && pcArmed) owner = Desktop;
-                    else if (s.pointerValid && axis && triggerDown) owner = Wand;
+                    else if (armed && s.wandDown) owner = Wand;
                 }
                 const bool pc = owner == Desktop || (owner == None && !s.pointerValid);
-                const bool valid = pc ? s.pcValid : s.pointerValid && (!captured || axis);
-                const bool down = owner != None && valid && (pc ? s.pcDown : triggerDown);
+                const bool valid = pc ? s.pcValid : s.pointerValid && (!captured || s.wandReady);
+                const bool down = owner != None && valid && (pc ? s.pcDown : s.wandDown);
                 if (owner != None && !down) {
                     owner = None;
-                    if (!valid) { if (pc) pcArmed = false; else armed = triggerDown = false; }
+                    if (!valid) { if (pc) pcArmed = false; else armed = false; }
                 }
                 return {valid, down, pc ? s.pcX : s.pointerX, pc ? s.pcY : s.pointerY};
             }
@@ -77,7 +70,22 @@ namespace Thread::Interface::UI::VRPassiveHUD
 
         Helper::Interface* helper{};
         std::uint32_t client{};
-        void OnHelperFrame(const Helper::Frame*, void*) {}
+        enum class Trigger { Unavailable, Released, Held };
+        std::atomic<Trigger> trigger{ Trigger::Unavailable };
+
+        void OnHelperFrame(const Helper::Frame* frame, void*)
+        {
+            if (!frame || frame->abi_version != Helper::kInputAbiVersion ||
+                frame->struct_size < offsetof(Helper::Frame, flags) + sizeof(frame->flags) ||
+                (frame->flags & Helper::kFrameFlag_SuppressInputForwarding) ||
+                (!frame->left.connected && !frame->right.connected)) {
+                trigger = Trigger::Unavailable;
+                return;
+            }
+            // Match ImGui VR Helper's PumpInput: either hand can click the active pointer.
+            constexpr auto click = 1u << static_cast<unsigned>(Helper::Button::TriggerClick);
+            trigger = ((frame->left.buttons_held | frame->right.buttons_held) & click) ? Trigger::Held : Trigger::Released;
+        }
         ImGuiMCP::ImGuiContext* context{};
         ComPtr<ID3D11Device> device;
         ComPtr<ID3D11DeviceContext1> immediate;
@@ -112,39 +120,15 @@ namespace Thread::Interface::UI::VRPassiveHUD
             float u{}, v{};
             s.pointerValid = helper->GetPointer(client, &u, &v, &s.device) && std::isfinite(u) && std::isfinite(v);
             s.pointerX = u * io->DisplaySize.x; s.pointerY = v * io->DisplaySize.y;
-            const auto deviceIndex = panelInput.owner == VRPanelInput::Wand ? panelInput.device : s.device;
-            auto* vrSystem = RE::BSOpenVR::GetIVRSystem();
-            vr::VRControllerState_t state{};
-            if (vrSystem && deviceIndex != vr::k_unTrackedDeviceIndexInvalid && vrSystem->IsTrackedDeviceConnected(deviceIndex)) {
-                vr::ETrackedPropertyError error = vr::TrackedProp_Success;
-                constexpr int axis = static_cast<int>(vr::k_EButton_SteamVR_Trigger) - static_cast<int>(vr::k_EButton_Axis0);
-                const auto type = vrSystem->GetInt32TrackedDeviceProperty(deviceIndex,
-                    static_cast<vr::ETrackedDeviceProperty>(static_cast<int>(vr::Prop_Axis0Type_Int32) + axis), &error);
-                s.axisValid = error == vr::TrackedProp_Success && type == vr::k_eControllerAxis_Trigger &&
-                    vrSystem->GetControllerState(deviceIndex, &state, sizeof(state));
-                if (s.axisValid) s.trigger = state.rAxis[axis].x;
-            }
-            if (panelInput.owner == VRPanelInput::Wand) {
-                s.pointerValid = s.pointerValid && s.device == deviceIndex;
-                s.device = deviceIndex;
-            }
+            const auto state = trigger.load();
+            s.wandReady = state != Trigger::Unavailable;
+            s.wandDown = state == Trigger::Held;
+            if (panelInput.owner == VRPanelInput::Wand && panelInput.device != s.device)
+                s.pointerValid = false;
             const auto result = panelInput.Update(s);
-            // The official SDK omits legacy key arrays in IO. PlatformIO is obtained by API,
-            // so the queue address does not depend on that optional IO storage.
-            auto* platform = ImGuiMCP::GetPlatformIO();
-            const auto ioBytes = reinterpret_cast<const char*>(platform) - reinterpret_cast<const char*>(io);
-            if (ioBytes != 3024 && ioBytes != 14616) return;
-            constexpr auto queueOffset = offsetof(ImGuiMCP::ImGuiContext, InputEventsQueue) - offsetof(ImGuiMCP::ImGuiContext, PlatformIO);
-            auto& queue = *reinterpret_cast<ImGuiMCP::ImVector_ImGuiInputEvent*>(reinterpret_cast<char*>(platform) + queueOffset);
-            if (queue.Size < 0 || queue.Size > queue.Capacity || queue.Size > 65536 || (queue.Size && !queue.Data)) return;
-            int kept = 0;
-            for (int i = 0; i < queue.Size; ++i) {
-                const auto& event = queue.Data[i];
-                if (event.Type == ImGuiMCP::ImGuiInputEventType_MousePos ||
-                    (event.Type == ImGuiMCP::ImGuiInputEventType_MouseButton && event.MouseButton.Button == 0)) continue;
-                queue.Data[kept++] = event;
-            }
-            queue.Size = kept;
+
+            // Consume the host input first so its cursor cannot override the panel click.
+            ImGuiMCP::UpdateInputEvents(false);
             const float x = result.valid ? result.x : -FLT_MAX, y = result.valid ? result.y : -FLT_MAX;
             io->ConfigFlags &= ~ImGuiMCP::ImGuiConfigFlags_NoMouse;
             io->MousePos = {x, y};
@@ -156,7 +140,7 @@ namespace Thread::Interface::UI::VRPassiveHUD
             if (hookedContext == host) return;
             using AddHook = ImGuiMCP::ImGuiID (*)(ImGuiMCP::ImGuiContext*, const ImGuiMCP::ImGuiContextHook*);
             auto add = GetMenuFrameworkFunction<AddHook>("igAddContextHook");
-            if (!add || std::strcmp(ImGuiMCP::GetVersion(), "1.90.8") != 0) {
+            if (!add || !GetMenuFrameworkFunction<void (*)(bool)>("igUpdateInputEvents") || std::strcmp(ImGuiMCP::GetVersion(), "1.90.8") != 0) {
                 logger::error("VR panel input hook unavailable or ImGui layout version unsupported");
                 return;
             }
