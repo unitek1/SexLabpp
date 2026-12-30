@@ -4,6 +4,7 @@
 #include "Interface/SceneHUD.h"
 #include "PoseTilt/EyeAnchor.h"
 #include "PoseTilt/HeadVisibility.h"
+#include "PoseTilt/HandFrame.h"
 #include "PoseTilt/LatePosePlan.h"
 #include "PoseTilt/OwnedRotation.h"
 #include "PoseTilt/PoseControls.h"
@@ -67,6 +68,43 @@ namespace Thread::PoseTilt
             RE::NiUpdateData data{};
             n->Update(data);
         }
+        struct WandCorrection
+        {
+            RE::NiPointer<RE::NiNode> node;
+            RE::NiNode* parent{};
+            tilt::T original{}, written{};
+
+            void Restore()
+            {
+                if (node && node->parent == parent) {
+                    auto local = Read(node->local);
+                    if (handFrame::Restore(local, original, written)) {
+                        Write(node->local, local);
+                        Update(node.get());
+                    }
+                }
+                node.reset();
+            }
+
+            void Prepare(RE::NiNode* wand, tilt::V hmd, tilt::V eyeOffset, tilt::V heightDelta)
+            {
+                if (!wand->parent) return;
+                original = Read(wand->local);
+                parent = wand->parent;
+                if (!handFrame::Plan(Read(parent->world), original, hmd, eyeOffset, filtered, written, heightDelta)) return;
+                node.reset(wand);
+                Write(wand->local, written);
+                Update(wand);
+            }
+
+        };
+        WandCorrection left, right;
+        void RestoreWands()
+        {
+            left.Restore();
+            right.Restore();
+        }
+
         bool Session(RE::PlayerCharacter* p)
         {
             const int rank = p && GameForms::AnimatingFaction ? p->GetFactionRank(const_cast<RE::TESFaction*>(GameForms::AnimatingFaction), true) : -1;
@@ -208,6 +246,7 @@ namespace Thread::PoseTilt
         }
         void Pre()
         {
+            RestoreWands();
             SettingsSnapshot();
             pending = false;
             const auto now = Clock::now();
@@ -220,7 +259,7 @@ namespace Thread::PoseTilt
             const bool entered = returning.Mode(session, mode);
             const int key = config.virtualKey;
             const bool foreground = Foreground();
-            const auto change = controls.Tick(key && (GetAsyncKeyState(key) & 0x8000) != 0, foreground, session);
+            const auto change = controls.Tick(config.enabled && key && (GetAsyncKeyState(key) & 0x8000) != 0, foreground, session);
             if (change == poseControls::Change::On)
                 returning.ManualRetry(mode);
             if (entered || change == poseControls::Change::On) {
@@ -322,9 +361,31 @@ namespace Thread::PoseTilt
             }
             ViewTurn::eligible = active && ViewTurn::MenuFree();
             pending = true;
+            // Give arm IK the previous completed tilt before the late camera pass.
+            // Keep HMD, room and gesture samples in the original tracking space.
+            if (active && mode == 0 && n->LeftWandNode.get() != n->RightWandNode.get() &&
+                VRCamera::api->getSettingDouble("enableInteractiveHands") == 0) {
+                const bool trackLeft = VRCamera::api->getSettingDouble("enableLeftArm") == 1;
+                const bool trackRight = VRCamera::api->getSettingDouble("enableRightArm") == 1;
+                if (!trackLeft && !trackRight)
+                    return;
+                const auto hmd = Read(n->HmdNode->world.translate);
+                tilt::V eye{}, offset{};
+                if (EyeAnchor::Resolve(eye) && tilt::dot(eye - hmd, eye - hmd) <= 1024.f)
+                    offset = eye - hmd;
+                const auto delta = handFrame::HeightDelta(filtered, [] {
+                    return VRCamera::api->getCameraOffsettingAmount().z;
+                });
+                if (trackLeft)
+                    left.Prepare(n->LeftWandNode.get(), hmd, offset, delta);
+                if (trackRight)
+                    right.Prepare(n->RightWandNode.get(), hmd, offset, delta);
+            }
         }
         void Post()
         {
+            // The room transform will now rotate the wands along with the HMD.
+            RestoreWands();
             auto* p = RE::PlayerCharacter::GetSingleton();
             struct Visibility
             {
@@ -491,6 +552,7 @@ namespace Thread::PoseTilt
         if (!REL::Module::IsVR())
             return;
         loaded = false;
+        RestoreWands();
         Undo();
         owned.Discard();
         Stop();

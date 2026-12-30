@@ -16,7 +16,8 @@ namespace latePose
         const float rawDegrees = tilt::angle(target) / radians;
         target = rawDegrees < deadzone ? tilt::Q{} : tilt::limited(target, maximum * radians);
         const float alpha = smoothing <= 0 ? 1.f : 1.f - std::exp(-dt / smoothing);
-        out = starting ? target : tilt::slerp(previous, target, alpha);
+        // A fresh activation starts from the unmodified room, even after a POV switch.
+        out = tilt::slerp(starting ? tilt::Q{} : previous, target, alpha);
         return rotationSafety::quaternionValid(out);
     }
 }
