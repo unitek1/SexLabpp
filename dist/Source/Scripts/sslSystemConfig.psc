@@ -1482,6 +1482,25 @@ Event OnVRCameraRecovery(string eventName, string reason, float amount, Form sen
   EndIf
 EndEvent
 
+; Keep session overrides and the original VRIK settings snapshot intact.
+Function RestoreSceneHandsVRIK()
+  If (_bAnimatingVR && HasVRIK && POVModeVR == VRIK_FPP_HMD && _iTrackHands > 0)
+    ApplyHandTrackingVRIK()
+  EndIf
+EndFunction
+
+Function ApplyHandTrackingVRIK()
+  If (_iTrackHands > 0)
+    VRIK.VrikSetSetting("enableLeftArm", 1)
+    VRIK.VrikSetSetting("enableRightArm", 1)
+    VRIK.VrikSetSetting("enableInteractiveHands", _iTrackHands - 1)
+  Else
+    VRIK.VrikSetSetting("enableLeftArm", 0)
+    VRIK.VrikSetSetting("enableRightArm", 0)
+    VRIK.VrikSetSetting("enableInteractiveHands", 0)
+  EndIf
+EndFunction
+
 Function ApplyConfigsVRIK(bool abEnabled)
   If (!abEnabled)
     UnregisterForModEvent("SLVR_CameraRecover")
@@ -1529,15 +1548,7 @@ Function ApplyConfigsVRIK(bool abEnabled)
   ; Mode Dependent
   VRIK.VrikSetSetting("lockHeightToBody", _bLockHeight as int)
   VRIK.VrikSetSetting("enableHead", _bTrackHead as int)
-  If (_iTrackHands > 0)
-    VRIK.VrikSetSetting("enableLeftArm", 1)
-    VRIK.VrikSetSetting("enableRightArm", 1)
-    VRIK.VrikSetSetting("enableInteractiveHands", _iTrackHands - 1)
-  Else
-    VRIK.VrikSetSetting("enableLeftArm", 0)
-    VRIK.VrikSetSetting("enableRightArm", 0)
-    VRIK.VrikSetSetting("enableInteractiveHands", 0)
-  EndIf
+  ApplyHandTrackingVRIK()
   VRIK.VrikSetSetting("hidePlayerHeadDistance", _fDistHideHead)
   VRIK.VrikSetSetting("lockHmdToBody", _iLockHmdToBody)
   VRIK.VrikSetSetting("lockHmdMinThreshold", _fLockHmdDistance)

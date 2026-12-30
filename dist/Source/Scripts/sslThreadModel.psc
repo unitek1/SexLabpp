@@ -1419,6 +1419,9 @@ State Animating
 		_queuedSceneReset = ""
 		If (completedSceneReset)
 			_nextSceneResetAt = SexLabUtil.GetCurrentGameRealTime() + SCENE_RESET_SETTLE_TIME
+			If (HasPlayer && Config.HasVRIK)
+				Config.RestoreSceneHandsVRIK()
+			EndIf
 		ElseIf (queuedScene && queuedScene != GetActiveScene())
 			ResetScene(queuedScene)
 			return
