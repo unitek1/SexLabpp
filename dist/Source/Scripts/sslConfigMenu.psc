@@ -1044,6 +1044,7 @@ Function VRSettings()
 
 	SetCursorPosition(1)
 	AddHeaderOption("$SSL_VRView")
+	AddStateOptionBool("bEnableTiltVR", "$SSL_bEnableTiltVR", busy)
 	AddStateOptionSlider("fDistHideHeadVR", "$SSL_fDistHideHeadVR", 16, 0, 50, 1, "{0}", busy)
 	AddStateOptionSlider("fDistNearClipVR", "$SSL_fDistNearClipVR", 2, 0.1, 15, 0.1, "{1}", busy)
 	AddStateOptionSlider("fHeightAdjSpeedVR", "$SSL_fHeightAdjSpeedVR", 1, 0.1, 10, 0.1, "{1}", busy)

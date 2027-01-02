@@ -655,7 +655,7 @@ $SSL_iTrackHandsVRHighlight	VRIK Interactive Hands can move tracked hands to the
 # TODO: $SSL_bTrackHeadVR
 $SSL_bTrackHeadVR	Track head
 # TODO: $SSL_bTrackHeadVRHighlight
-$SSL_bTrackHeadVRHighlight	Let VRIK rotate the character's head with the headset in first person.
+$SSL_bTrackHeadVRHighlight	Rotate the character's head with the headset in first person. With camera tilt, this controls the character's head only. You can still look around.
 # TODO: $SSL_bLockHeightVR
 $SSL_bLockHeightVR	Lock height in third person
 # TODO: $SSL_bLockHeightVRHighlight
@@ -722,3 +722,7 @@ $SSL_iTrackHandsVR5	5 - Trigger toggle
 $SSL_iTrackHandsVR6	6 - Trigger hold
 # TODO: $SSL_iTrackHandsVR7
 $SSL_iTrackHandsVR7	7 - Inverted hold
+# TODO: $SSL_bEnableTiltVR
+$SSL_bEnableTiltVR	First-person camera tilt
+# TODO: $SSL_bEnableTiltVRHighlight
+$SSL_bEnableTiltVRHighlight	Follow the animated head orientation in first person. You can look around, but stick turning is disabled during tilt. May cause motion sickness. Requires VRIK 80123+ and HIGGS 1.10.10+.

@@ -6,6 +6,7 @@
 #include "Thread/Hooks.h"
 #include "Thread/VRAnimObjects.h"
 #include "Thread/VRFaceVisibility.h"
+#include "Thread/HeadCamera.h"
 #include "Thread/Interface/FurnSelectMenu.h"
 #include "Thread/Interface/SceneHUD.h"
 #include "Thread/Interface/StageSelectMenu.h"
@@ -86,6 +87,7 @@ static void SKSEMessageHandler(SKSE::MessagingInterface::Message* message)
         Thread::Interface::UI::Theme::Load();
         Settings::Initialize();
         Thread::VRAnimObjects::Initialize();
+        Thread::HeadCamera::Initialize();
         if (!GameForms::LoadData()) {
             logger::critical("Unable to load esp objects");
             const auto err =
@@ -113,6 +115,7 @@ static void SKSEMessageHandler(SKSE::MessagingInterface::Message* message)
     case SKSE::MessagingInterface::kNewGame:
         Thread::VRAnimObjects::Reset();
         Thread::VRFaceVisibility::Reset();
+        Thread::HeadCamera::Reset();
         break;
     case SKSE::MessagingInterface::kPostLoadGame:
         // EventHandler::GetSingleton()->Register();
